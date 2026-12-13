@@ -121,6 +121,10 @@ function applyAccentFromArtwork(url) {
     root.setProperty('--accent', `rgb(${rgb})`);
   });
 }
+function applyLyricsSize(px) {
+  const v = Math.max(12, Math.min(22, Number(px) || 15));
+  document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
+}
 function applyManualAccent(hex) {
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return;
   const r = parseInt(hex.slice(1, 3), 16);
@@ -795,6 +799,7 @@ function renderSettingsPage() {
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
   toggle(general, '歌詞を自動で追従スクロール', st.lyricsAutoScroll !== false, (v) => { st.lyricsAutoScroll = v; save({ lyricsAutoScroll: v }); });
+  slider(general, '歌詞のフォントサイズ', 12, 22, 1, st.lyricsFontSize || 15, (v) => `${v}px`, (v) => { st.lyricsFontSize = v; applyLyricsSize(v); save({ lyricsFontSize: v }); });
   const accentRow = row(general, 'アクセントカラー（手動）');
   const colorInp = document.createElement('input');
   colorInp.type = 'color';
@@ -1616,6 +1621,7 @@ window.lunar.getMode().then(applyMode);
 window.lunar.getSettings().then((st) => {
   currentSettings = st;
   if (st && st.accentColor) applyManualAccent(st.accentColor);
+  if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -1793,6 +1799,17 @@ els.volume.addEventListener('input', () => {
   els.barVolume.value = els.volume.value;
   window.lunar.volume(els.volume.value / 100);
 });
+function bindVolumeWheel(el) {
+  if (!el) return;
+  el.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 2 : -2;
+    el.value = Math.max(0, Math.min(100, Number(el.value) + step));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, { passive: false });
+}
+bindVolumeWheel(els.volume);
+bindVolumeWheel(els.barVolume);
 els.seek.addEventListener('pointerdown', () => { seeking = true; });
 els.seek.addEventListener('input', () => {
   const pct = els.seek.value / 10;
@@ -1848,6 +1865,7 @@ else if (startView === 'queue') {
   window.lunar.getSettings().then((st) => {
     currentSettings = st;
     if (st && st.accentColor) applyManualAccent(st.accentColor);
+    if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }
