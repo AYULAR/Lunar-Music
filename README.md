@@ -1,0 +1,135 @@
+# Lunar Music — unofficial YouTube Music desktop client (prototype)
+
+> Unofficial fan-made prototype. Not affiliated with Google or YouTube.
+> Playback and login happen on the real `music.youtube.com` page, loaded
+> in a hidden Electron view; only the player chrome is our own UI.
+> For personal use. Ad filtering and downloading are included as requested
+> for this prototype.
+
+## Status: minimal skeleton, visual direction decided
+
+Visual direction (**Ambient Jacket × moonlight glass**): the-jacket-centric
+player over a deep-night backdrop with the artwork itself blurred into the
+background, glass panels, and a quiet starfield. No spinning-disc
+gimmick and no progress-driven decoration. Features stay minimal until
+the look is settled;
+styling references: th-ch/youtube-music (Album Color / Ambient Mode),
+InnerTune/Metrolist (dynamic color, but avoid generic Material look),
+Spotube themes (Amp / Newsprint as coherent design languages).
+
+Verified on a real machine:
+
+- [x] Hidden official page keeps playing while our own UI is in front
+- [x] Track title / artist / artwork / position polled from the page
+- [x] Play-pause / next / prev / seek / volume commands to the page
+- [x] Browse mode: official page shown below the toolbar (fallback)
+- [x] Custom search UI: InnerTube (`youtubei.js`, WEB_REMIX) results in our
+      own list; clicking a row plays it via the hidden official page
+- [x] Official-like search results: top result card + Songs / Videos /
+      Albums / Artists / Playlists sections, with filter chips
+- [x] Artist / album / playlist pages (track lists, Play all)
+- [x] Up next queue and plain lyrics views (from InnerTube)
+- [x] Home feed; Library view (sign in via Browse; uses the guest session
+      cookie for InnerTube — verified with a signed-in account: the
+      "Liked Music" playlist etc. are returned)
+- [x] Browse views are full-width (artwork steps aside) with a persistent
+      mini player bar at the bottom; home cards for albums/playlists and
+      a highlighted current-track row
+- [x] Shuffle / repeat toggles via the hidden page's player bar
+- [x] Ad filtering via `@ghostery/adblocker-electron` on the persistent session
+      (note: generic lists alone do not stop YouTube Music in-stream ads,
+      so the guest page also gets an ad handler: player-response ad pruning
+      plus mute/speed-up/skip while an ad is playing)
+- [x] Download current track via `yt-dlp` (needs `yt-dlp` + `ffmpeg` on PATH in dev)
+
+Playback works without signing in (login only needed for library/Premium).
+## Phased build plan (official/Metrolist-like UX)
+
+- Phase 1 (done): app shell — sidebar nav (Home/Search/Library), top search,
+  full-width browse views, persistent bottom player bar, expanded player
+  view, native menu removed.
+- Phase 2 (done): content fidelity — home greeting + card carousels with
+  arrows, search shelves (songs/videos rows, albums/artists/playlists as
+  carousels, filter chips), artist banner hero with Play/Shuffle (radio),
+  album/playlist headers with track count + total duration and Play/Shuffle,
+  library filter chips with card carousel. Hover play overlays on rows.
+- Phase 3 (done): queue & lyrics side panels (lyrics highlight is
+  progress-estimated, not true timestamp sync), like buttons synced with
+  the guest page, row context menus (play, radio, download, go to
+  artist/album, copy link), search suggestions panel (recent searches,
+  recent plays, live suggestions), proper back-stack navigation, and an
+  expanded-player close affordance (chevron/Esc/bar toggle). API result
+  caching, startup cache warming, skeleton loading states, and scroll
+  position preservation are also in.
+- Phase 4 (done): loading skeletons, hover play overlays, custom search
+  suggestions (recent searches with per-item delete, live suggestions,
+  rich quick results), track-change toast, playback-speed control,
+  now-playing equalizer bars, keyboard shortcuts (Space/K/J/L/M/N/P/Q,
+  Ctrl+K, Esc), frameless window (caption buttons on Windows only;
+  native traffic lights on macOS), audio settings (5-band EQ via a guest
+  WebAudio graph, presets, limiter, fade-in, output device, skip-silence),
+  custom queue (play-next/enqueue/drag reorder), mini-player mode, and an
+  optional limusic-style mpv direct-playback engine (settings-selectable;
+  the guest engine remains the fallback).
+
+## Known limitation: account watch-history upload
+
+Playing through the hidden guest page does **not** register watch history
+on the signed-in YouTube account (verified experimentally: a track played
+for 65s+ signed-in did not appear in account history, even after waiting).
+Reading account history works (Library/History via the session cookie),
+and a local play history is kept for signed-out use and quick picks.
+Pear Desktop avoids this by keeping the official page as the visible main
+UI; Lunar's hidden-engine design trades that away for a fully custom UI.
+Continued playback after switching the guest to Browse (visible) mode
+also did not register in experiments. A genuine user click inside the
+visible official page (the Pear Desktop model) is untested here because
+the home shelf rows could not be located reliably for automation.
+- Phase 5: light mode. Packaging/binary bundling (bundled `yt-dlp`/`ffmpeg`,
+  installer builds) is deliberately last, after the look and features are
+  complete. Lightweight measures already applied: adblock engine cached to
+  disk, adaptive state polling (500ms playing / 1000ms paused), static
+  starfield, unused Chromium subsystems disabled. A full Tauri/Rust rewrite
+  remains deferred (per-OS WebViews put the verified login/playback bridge
+  at risk; the heavy part is the browser engine rendering YouTube Music,
+  not the app language). The limusic-style mpv engine is implemented as a
+  selectable alternative instead; synced lyrics currently come from LRCLIB
+  when available, with plain Innertube lyrics as fallback.
+
+The project folder is still named `aura-ytmusic` internally; the
+product name is Lunar Music. Verification launches use
+`scripts/verify-launch.sh`, which registers a temporary Hyprland window
+rule so the window opens directly on workspace 5 (HDMI-A-1) without
+stealing focus, then reloads the config to drop the rule. There is no
+permanent window rule for Lunar Music.
+
+## Run (dev)
+
+```sh
+npm install
+npm start
+```
+
+First launch opens `music.youtube.com` in the background; log in there
+(Browse mode) once — the session persists.
+
+## Architecture
+
+- `main.js` — Electron main process. Owns the window, a hidden
+  `WebContentsView` (the official page), polling of playback state,
+  adblocking, and the `yt-dlp` download subprocess.
+- `preload.js` — `contextBridge` API exposed to the renderer.
+- `renderer/` — our own (currently minimal) player UI.
+
+Playback/search *data* can later be supplemented with InnerTube
+(`youtubei.js`) without changing the renderer, because the renderer only
+talks to the IPC surface in `preload.js`.
+
+## Roadmap
+
+- Bundle per-platform `yt-dlp` + `ffmpeg` binaries (Windows friends cannot
+  be assumed to have them on PATH) via `extraResources` in
+  `electron-builder.yml`.
+- Custom search/library UI (InnerTube), lyrics, queue, themes.
+- Polish pass on visuals using existing apps as references.
+- Code signing / notarization if distribution ever needs it.

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Lunar Music</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="jacketBlur" aria-hidden="true">
+    <img id="blurArtA" alt="">
+    <img id="blurArtB" alt="">
+  </div>
+  <div id="sky" aria-hidden="true">
+    <div id="stars"></div>
+  </div>
+
+  <div id="appShell">
+  <aside id="sidebar">
+    <div class="brand">Lunar</div>
+    <nav class="side-nav">
+      <button class="nav-item" id="homeBtn" data-nav="home">
+        <svg viewBox="0 0 24 24"><path d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3L12 3Z"/></svg><span>Home</span>
+      </button>
+      <button class="nav-item" id="searchNavBtn" data-nav="search">
+        <svg viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.2 4.2 1.7-1.7-4.2-4.2A7.5 7.5 0 0 0 10.5 3Zm0 2.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"/></svg><span>Search</span>
+      </button>
+      <button class="nav-item" id="libraryBtn" data-nav="library">
+        <svg viewBox="0 0 24 24"><path d="M3 4h4v16H3zM9 4h4v16H9zM15 5h6v14h-6z"/></svg><span>Library</span>
+      </button>
+      <button class="nav-item" id="historyBtn" data-nav="history">
+        <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10h-2a8 8 0 1 1-8-8 8 8 0 0 1 8 8h-4.8L22 5l-7 7h-2V7h0Zm1 3h-2v6l4.6 2.8 1-1.6L13 9.6V5Z"/></svg><span>History</span>
+      </button>
+      <button class="nav-item" id="settingsBtn" data-nav="settings">
+        <svg viewBox="0 0 24 24"><path d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58-1.93-3.34-2.4.96a7.5 7.5 0 0 0-1.63-.94L14.85 3.5H9.15l-.36 2.66a7.5 7.5 0 0 0-1.63.94l-2.4-.96L2.83 9.48l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58 1.93 3.34 2.4-.96c.49.4 1.04.73 1.63.94l.36 2.66h5.7l.36-2.66a7.5 7.5 0 0 0 1.63-.94l2.4.96 1.93-3.34-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5Z"/></svg><span>Settings</span>
+      </button>
+    </nav>
+    <div class="sidebar-playlists" id="sidebarPlaylists" hidden>
+      <div class="sidebar-sec-title">プレイリスト</div>
+      <div id="sidebarPlaylistItems"></div>
+    </div>
+    <div class="sidebar-foot">Unofficial client</div>
+  </aside>
+
+  <div id="mainCol">
+  <header id="toolbar">
+    <div class="nav-btns">
+      <button id="navBack" class="ghost-btn" title="戻る" disabled><svg viewBox="0 0 24 24"><path d="M14.5 4.5 8 12l6.5 7.5v-15Z"/></svg></button>
+      <button id="navForward" class="ghost-btn" title="進む" disabled><svg viewBox="0 0 24 24"><path d="M9.5 4.5 16 12l-6.5 7.5v-15Z"/></svg></button>
+    </div>
+    <form id="searchForm" class="glass-input">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.2 4.2 1.7-1.7-4.2-4.2A7.5 7.5 0 0 0 10.5 3Zm0 2.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"/></svg>
+      <input id="searchInput" type="search" placeholder="曲・アーティスト・アルバムを検索" autocomplete="off">
+      <div id="searchSuggest" class="search-suggest" hidden></div>
+    </form>
+    <div class="toolbar-actions">
+      <button id="modeBtn" class="glass-btn" title="公式ページ表示の切替">Browse</button>
+      <div class="win-controls">
+        <button id="winMin" class="glass-btn" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg></button>
+        <button id="winMax" class="glass-btn" title="最大化" aria-label="最大化"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+        <button id="winClose" class="glass-btn win-close" title="閉じる" aria-label="閉じる"><svg viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="playerView">
+    <section class="art-stage" id="artStage">
+      <div class="art-glow" aria-hidden="true"></div>
+      <div class="art-frame" id="artFrame">
+        <img id="art" alt="">
+        <div id="artPlaceholder">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="30" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"></circle>
+            <circle cx="50" cy="50" r="3.5" fill="currentColor" opacity=".7"></circle>
+          </svg>
+
+        </div>
+      </div>
+    </section>
+
+    <div class="right-col">
+    <section class="details" id="playerDetails">
+      <div class="now-label"><button id="playerClose" class="ghost-btn player-close" title="閉じる (Esc)" aria-label="閉じる"><svg viewBox="0 0 24 24"><path d="M4 9.5 12 17l8-7.5H4Z"/></svg></button><span class="dot"></span><span id="statusText">曲を選んでください</span></div>
+      <h1 id="trackTitle">選曲待ち</h1>
+      <p id="trackArtist" class="artist"></p>
+      <p id="trackAlbum" class="album"></p>
+      <div class="media-toggle" id="mediaToggle">
+        <button data-media="song" class="active">曲</button>
+        <button data-media="video">ビデオ</button>
+      </div>
+
+      <div class="seek-row">
+        <span id="curTime">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0">
+        <span id="durTime">0:00</span>
+      </div>
+
+      <div class="controls glass-pill">
+        <button id="shuffleBtn" class="ghost-btn" title="シャッフル" aria-label="シャッフル">
+          <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41ZM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5Zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13Z"/></svg>
+        </button>
+        <button id="prevBtn" class="ghost-btn" title="前へ" aria-label="前へ">
+          <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
+        </button>
+        <button id="playBtn" class="play-btn" title="再生 / 一時停止" aria-label="再生 / 一時停止">
+          <svg id="playIcon" class="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="pauseIcon" class="icon-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+        </button>
+        <button id="nextBtn" class="ghost-btn" title="次へ" aria-label="次へ">
+          <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
+        </button>
+        <button id="repeatBtn" class="ghost-btn" title="リピート" aria-label="リピート">
+          <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z"/></svg>
+        </button>
+        <label class="volume">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Zm13.5 3a3.5 3.5 0 0 0-1.8-3v6a3.5 3.5 0 0 0 1.8-3ZM14 3.8v2a7 7 0 0 1 0 12.4v2a9 9 0 0 0 0-16.4Z"/></svg>
+          <input id="volume" type="range" min="0" max="100" value="80">
+        </label>
+      </div>
+
+      <div class="view-actions">
+        <button id="likeBtn" class="glass-btn like-btn" title="いいね" aria-label="いいね"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+        <button id="playerDownloadBtn" class="glass-btn" title="ダウンロード" aria-label="ダウンロード"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11.2l3.6-3.6L17.3 12l-5.3 5.3L6.7 12l1.7-1.4L12 14.2V3h0ZM4 20h16v2H4z" transform="translate(0,-1)"/></svg><span>ダウンロード</span></button>
+        <button id="queueBtn" class="glass-btn" title="Up nextキュー">Queue</button>
+        <button id="lyricsBtn" class="glass-btn" title="歌詞">Lyrics</button>
+        <button id="speedBtn" class="glass-btn" title="再生速度">1.0x</button>
+      </div>
+
+      <p id="downloadStatus" class="download-status"></p>
+    </section>
+
+    <section id="searchView" hidden>
+      <div class="search-head">
+        <h2 id="searchTitle">検索結果</h2>
+      </div>
+      <div class="filter-chips" id="filterChips">
+        <button class="chip active" data-filter="all">すべて</button>
+        <button class="chip" data-filter="song">曲</button>
+        <button class="chip" data-filter="video">ビデオ</button>
+        <button class="chip" data-filter="album">アルバム</button>
+        <button class="chip" data-filter="artist">アーティスト</button>
+        <button class="chip" data-filter="playlist">プレイリスト</button>
+      </div>
+      <p id="searchStatus" class="search-status"></p>
+      <div id="searchList" class="search-list"></div>
+    </section>
+
+    <section id="pageView" hidden>
+      <div class="search-head">
+        <button id="pageBack" class="glass-btn" title="戻る">← Back</button>
+        <span id="pageStatus" class="search-status"></span>
+      </div>
+      <div class="page-hero" id="pageHero">
+        <img id="pageThumb" alt="">
+        <div class="page-hero-meta">
+          <h2 id="pageTitle"></h2>
+          <p id="pageSubtitle"></p>
+          <div class="page-actions">
+            <button id="pagePlayAll" class="play-all-btn" hidden>▶ Play</button>
+            <button id="pageShuffle" class="glass-btn shuffle-btn" hidden>⇄ Shuffle</button>
+          </div>
+        </div>
+      </div>
+      <div id="homeExtras" hidden>
+        <h3 class="section-title">クイックピック</h3>
+        <div id="quickPicks" class="quick-grid"></div>
+      </div>
+      <div id="libraryChips" class="filter-chips" hidden>
+        <button class="chip active" data-kind="all">すべて</button>
+        <button class="chip" data-kind="playlist">プレイリスト</button>
+        <button class="chip" data-kind="album">アルバム</button>
+        <button class="chip" data-kind="artist">アーティスト</button>
+        <button class="chip" data-kind="song">曲</button>
+      </div>
+      <div id="pageSections" class="page-sections"></div>
+    </section>
+
+    </div>
+  </main>
+
+  <aside id="sidePanel" hidden>
+    <div class="side-panel-head">
+      <h3 id="sidePanelTitle"></h3>
+      <button id="sidePanelClose" class="ghost-btn" title="閉じる" aria-label="閉じる">
+        <svg viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z"/></svg>
+      </button>
+    </div>
+    <p id="sidePanelStatus" class="search-status"></p>
+    <div id="sidePanelBody" class="side-panel-body"></div>
+  </aside>
+  <div id="contextMenu" class="context-menu" hidden></div>
+  <div id="trackToast" class="track-toast" hidden>
+    <img id="toastArt" alt="">
+    <span class="mini-meta">
+      <span id="toastTitle"></span>
+      <span id="toastArtist"></span>
+    </span>
+  </div>
+
+  <footer id="miniPlayer">
+    <div class="mini-seek" id="barSeek" title="シーク"><div id="miniSeekFill"></div></div>
+    <button id="miniMain" class="mini-main" title="再生画面に戻る">
+      <img id="miniArt" alt="">
+      <span class="mini-meta">
+        <span id="miniTitle">—</span>
+        <span id="miniArtist"></span>
+      </span>
+    </button>
+    <div class="mini-controls bar-center">
+      <button id="barShuffle" class="ghost-btn" title="シャッフル" aria-label="シャッフル">
+        <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41ZM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5Zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13Z"/></svg>
+      </button>
+      <button id="miniPrev" class="ghost-btn" title="前へ" aria-label="前へ">
+        <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
+      </button>
+      <button id="miniPlay" class="play-btn mini-play" title="再生 / 一時停止" aria-label="再生 / 一時停止">
+        <svg class="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+      </button>
+      <button id="miniNext" class="ghost-btn" title="次へ" aria-label="次へ">
+        <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
+      </button>
+      <button id="barRepeat" class="ghost-btn" title="リピート" aria-label="リピート">
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z"/></svg>
+      </button>
+    </div>
+    <div class="bar-right">
+      <button id="miniModeBtn" class="ghost-btn" title="ミニプレイヤー" aria-label="ミニプレイヤー">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+      </button>
+      <button id="barLike" class="ghost-btn like-btn" title="いいね" aria-label="いいね">
+        <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+      </button>
+      <button id="barLyrics" class="ghost-btn" title="歌詞" aria-label="歌詞">
+        <svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5l-3 3V5a1 1 0 0 1 1-1h1Zm2 4v2h12V8H6Zm0 4v2h8v-2H6Z"/></svg>
+      </button>
+      <button id="barQueue" class="ghost-btn" title="キュー" aria-label="キュー">
+        <svg viewBox="0 0 24 24"><path d="M3 6h13v2H3V6Zm0 5h13v2H3v-2Zm0 5h9v2H3v-2Zm14-1 5 3.5L17 22V15Z"/></svg>
+      </button>
+      <label class="volume bar-volume">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Zm13.5 3a3.5 3.5 0 0 0-1.8-3v6a3.5 3.5 0 0 0 1.8-3ZM14 3.8v2a7 7 0 0 1 0 12.4v2a9 9 0 0 0 0-16.4Z"/></svg>
+        <input id="barVolume" type="range" min="0" max="100" value="80">
+      </label>
+    </div>
+  </footer>
+  </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

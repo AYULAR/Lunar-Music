@@ -1,0 +1,21 @@
+{
+  "name": "lunar-music",
+  "version": "0.1.0",
+  "description": "Lunar Music — unofficial, stylish YouTube Music desktop client (custom UI, official page plays in the background)",
+  "main": "main.js",
+  "author": "",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check main.js && node --check preload.js && node --check renderer/renderer.js",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^44.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
+    "youtubei.js": "^18.3.0"
+  }
+}

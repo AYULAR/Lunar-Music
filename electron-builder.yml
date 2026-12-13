@@ -1,0 +1,23 @@
+appId: dev.lunar.music
+productName: Lunar Music
+asar: true
+files:
+  - main.js
+  - preload.js
+  - renderer/**
+  - package.json
+directories:
+  output: release
+win:
+  target:
+    - nsis
+    - portable
+mac:
+  target:
+    - dmg
+linux:
+  target:
+    - AppImage
+# NOTE: for friend distribution, bundle per-platform yt-dlp + ffmpeg binaries
+# under resources/yt-dlp/<platform>-<arch>/ and add them as extraResources here.
+# See README "Roadmap".
