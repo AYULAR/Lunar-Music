@@ -1192,7 +1192,7 @@ function parseSections(sections) {
   if (!Array.isArray(sections)) return [];
   return sections.map((sec) => ({
     title: searchTextOf(sec.title || (sec.header && sec.header.title)) || '',
-    items: collectTyped(sec).slice(0, 100)
+    items: collectTyped(sec).slice(0, 25)
   })).filter((sec) => sec.items.length);
 }
 function parseSearchAll(search) {
@@ -1264,7 +1264,36 @@ ipcMain.handle('open-artist', (_e, id) => withYt(async (yt) => {
     const info = headerInfo(artist.header);
     const topSongs = collectTyped(artist).filter((i) => i.kind === 'song' || i.kind === 'video');
     const radioId = artist.header && artist.header.start_radio_button && artist.header.start_radio_button.endpoint && artist.header.start_radio_button.endpoint.payload && artist.header.start_radio_button.endpoint.payload.playlistId;
-    return { ...info, kind: 'artist', sections: parseSections(artist.sections), playAll: topSongs[0] ? { id: topSongs[0].id, playlistId: radioId || '', title: topSongs[0].title, subtitle: topSongs[0].subtitle, thumbnail: topSongs[0].thumbnail } : null };
+    const sections = parseSections(artist.sections);
+    // Expand the Top-songs shelf to the full song list (with continuation pages).
+    try {
+      const allSongs = [];
+      const pushNew = (list) => {
+        for (const it of list) if (!allSongs.some((a) => a.id === it.id)) allSongs.push(it);
+      };
+      let token = '';
+      const shelf = await artist.getAllSongs().catch(() => null);
+      if (shelf) {
+        pushNew(collectTyped(shelf).filter((i) => i.kind === 'song' || i.kind === 'video'));
+        token = shelf.continuation || '';
+      }
+      let guard = 0;
+      while (token && guard++ < 4) {
+        const raw = await yt.actions.execute('/browse', { continuation: token }).catch(() => null);
+        if (!raw) break;
+        const before = allSongs.length;
+        pushNew(parseYtmHistoryItems(raw.data));
+        token = findContinuationToken(raw.data);
+        if (allSongs.length === before) break;
+      }
+      if (allSongs.length) {
+        const idx = sections.findIndex((s) => /top songs|人気/i.test(s.title));
+        const topSection = { title: idx >= 0 ? sections[idx].title : '人気の曲', items: allSongs };
+        if (idx >= 0) sections[idx] = topSection;
+        else sections.unshift(topSection);
+      }
+    } catch { /* keep the shelf as-is */ }
+    return { ...info, kind: 'artist', sections, playAll: topSongs[0] ? { id: topSongs[0].id, playlistId: radioId || '', title: topSongs[0].title, subtitle: topSongs[0].subtitle, thumbnail: topSongs[0].thumbnail } : null };
   });
   return { page };
 }));
