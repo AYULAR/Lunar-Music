@@ -1616,11 +1616,23 @@ document.getElementById('toolbar').addEventListener('dblclick', (e) => {
   if (e.target.closest('button, input, .search-suggest')) return;
   window.lunar.toggleMaximize();
 });
+window.addEventListener('mousedown', (e) => {
+  if (e.button === 3) { e.preventDefault(); backView(); }
+  else if (e.button === 4) { e.preventDefault(); forwardView(); }
+}, true);
 window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    els.searchInput.focus();
+    els.searchInput.select();
+    return;
+  }
   const t = e.target;
   if (t && t.matches && t.matches('input, textarea, [contenteditable]')) return;
   const k = e.key.toLowerCase();
-  if (e.key === ' ') {
+  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); }
+  else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); }
+  else if (e.key === ' ') {
     if (t && t.tagName === 'BUTTON') return;
     e.preventDefault();
     window.lunar.toggle();

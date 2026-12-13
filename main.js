@@ -1192,7 +1192,7 @@ function parseSections(sections) {
   if (!Array.isArray(sections)) return [];
   return sections.map((sec) => ({
     title: searchTextOf(sec.title || (sec.header && sec.header.title)) || '',
-    items: collectTyped(sec).slice(0, 25)
+    items: collectTyped(sec).slice(0, 100)
   })).filter((sec) => sec.items.length);
 }
 function parseSearchAll(search) {
@@ -1347,10 +1347,12 @@ function parseYtmHistoryItems(data) {
         for (const run of runsAll) {
           const bid = run.navigationEndpoint && run.navigationEndpoint.browseEndpoint &&
             run.navigationEndpoint.browseEndpoint.browseId;
-          if (bid && bid.startsWith('UC') && !artistId) { artistId = bid; artistName = run.text || ''; }
-          else if (bid && bid.startsWith('MPRE') && !albumId) { albumId = bid; albumName = run.text || ''; }
+          if (bid && bid.startsWith('UC') && !artistId) { artistId = bid; artistName = run.text === 'null' ? '' : (run.text || ''); }
+          else if (bid && bid.startsWith('MPRE') && !albumId) { albumId = bid; albumName = run.text === 'null' ? '' : (run.text || ''); }
         }
-        const subtitle = cols.slice(1).map((c) => runsText(c).trim().replace(/^[•\s]+|[•\s]+$/g, ''))
+        const subtitle = cols.slice(1)
+          .flatMap((c) => runsText(c).split(' • '))
+          .map((s) => s.trim().replace(/^[•\s]+|[•\s]+$/g, ''))
           .filter((s) => s && !/^null$/i.test(s)).join(' • ');
         const fixed = (r.fixedColumns || []).map((c) => {
           const col = c.musicResponsiveListItemFlexColumnRenderer;
@@ -1373,11 +1375,14 @@ function parseYtmHistoryItems(data) {
         const menuObj = r.menu && (r.menu.musicMenuRenderer || r.menu.menuRenderer || r.menu);
         const menuItems = (menuObj && menuObj.items) || [];
         for (const miRaw of menuItems) {
-          const mi = miRaw.menuNavigationItemRenderer || miRaw;
-          const svc = mi.serviceEndpoint && mi.serviceEndpoint.feedbackEndpoint;
+          const mi = miRaw.menuNavigationItemRenderer || miRaw.menuServiceItemRenderer ||
+            miRaw.toggleMenuServiceItemRenderer || miRaw;
+          const svc = (mi.serviceEndpoint && mi.serviceEndpoint.feedbackEndpoint) ||
+            (mi.defaultServiceEndpoint && mi.defaultServiceEndpoint.feedbackEndpoint);
           const txt = runsText(mi.text && mi.text.runs) || (mi.text && mi.text.simpleText) || '';
           const icon = mi.icon && mi.icon.iconType;
-          if (svc && svc.feedbackToken && (icon === 'DELETE' || /削除|Remove/i.test(txt))) {
+          if (svc && svc.feedbackToken &&
+              (icon === 'DELETE' || /削除|Remove/i.test(txt) || svc.type === 'HISTORY_DELETE')) {
             deleteToken = svc.feedbackToken;
             break;
           }
@@ -1394,9 +1399,35 @@ function parseYtmHistoryItems(data) {
   walk(data);
   return items;
 }
+function findContinuationToken(node) {
+  if (!node || typeof node !== 'object') return '';
+  const cir = node.continuationItemRenderer;
+  if (cir && cir.continuationEndpoint && cir.continuationEndpoint.continuationCommand &&
+      cir.continuationEndpoint.continuationCommand.token) {
+    return cir.continuationEndpoint.continuationCommand.token;
+  }
+  for (const v of Object.values(node)) {
+    const t = findContinuationToken(v);
+    if (t) return t;
+  }
+  return '';
+}
 async function fetchYtmHistoryItems(auth) {
-  const raw = await auth.actions.execute('/browse', { browseId: 'FEmusic_history', client: 'YTMUSIC' });
-  return parseYtmHistoryItems(raw.data);
+  const items = [];
+  const seen = new Set();
+  let token = '';
+  for (let page = 0; page < 6; page++) {
+    const body = { browseId: 'FEmusic_history', client: 'YTMUSIC' };
+    if (token) body.continuation = token;
+    const raw = await auth.actions.execute('/browse', body);
+    let added = 0;
+    for (const it of parseYtmHistoryItems(raw.data)) {
+      if (!seen.has(it.id)) { seen.add(it.id); items.push(it); added++; }
+    }
+    token = findContinuationToken(raw.data);
+    if (!token || !added) break;
+  }
+  return items;
 }
 async function deleteYtmHistoryItem(auth, videoId) {
   const items = await fetchYtmHistoryItems(auth);
@@ -1412,7 +1443,7 @@ ipcMain.handle('get-history', async () => {
     try {
       const auth = await getAuthedInnertube();
       if (auth) {
-        const items = (await fetchYtmHistoryItems(auth)).slice(0, 25);
+        const items = (await fetchYtmHistoryItems(auth)).slice(0, 300);
         if (items.length) {
           return { ok: true, page: { title: '履歴', subtitle: '', thumbnail: '', kind: 'history', sections: [{ title: '最近再生した曲', items }] } };
         }
