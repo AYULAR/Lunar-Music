@@ -65,8 +65,9 @@ display updates daily and is decorative context, not a progress meter.
 
 ## Home (official structure, personalized)
 
-- Time-of-day greeting, then quick picks (account history when signed
-  in, local history otherwise), then content shelves in feed order
+- Time-of-day greeting, then quick picks (YouTube Music account
+  history when signed in, home-feed songs otherwise), then content
+  shelves in feed order
   (song shelves render as two-column lists like the official web UI,
   album/playlist shelves as carousels).
 

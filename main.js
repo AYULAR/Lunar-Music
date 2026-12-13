@@ -1090,8 +1090,8 @@ function parseListItem(node) {
     for (const run of (col.title && col.title.runs) || []) {
       const bid = run.endpoint && run.endpoint.payload && run.endpoint.payload.browseId;
       if (!bid) continue;
-      if (bid.startsWith('UC') && !artistId) { artistId = bid; artistName = run.text || ''; }
-      else if (bid.startsWith('MPRE') && !albumId) { albumId = bid; albumName = run.text || ''; }
+      if (bid.startsWith('UC') && !artistId) { artistId = bid; artistName = run.text === 'null' ? '' : (run.text || ''); }
+      else if (bid.startsWith('MPRE') && !albumId) { albumId = bid; albumName = run.text === 'null' ? '' : (run.text || ''); }
     }
   }
   return {
@@ -1126,7 +1126,7 @@ function parseTwoRowItem(node) {
   const isPlayable = kind === 'song' || kind === 'video';
   const id = isPlayable ? (payload.videoId || node.id) : (payload.browseId || payload.videoId || node.id);
   if (!id || !searchTextOf(node.title)) return null;
-  const artistNames = (node.artists || []).map((a) => a.name).filter(Boolean).join(', ');
+  const artistNames = (node.artists || []).map((a) => a.name).filter((n) => n && n !== 'null').join(', ');
   return {
     kind, id, title: searchTextOf(node.title),
     subtitle: [searchTextOf(node.subtitle), artistNames].filter(Boolean).join(' • '),
@@ -1222,7 +1222,7 @@ function parsePlaylistPanel(panel) {
 }
 function headerInfo(header) {
   if (!header) return { title: '', subtitle: '', thumbnail: '' };
-  const artists = (header.artists || []).map((a) => a.name).filter(Boolean).join(', ');
+  const artists = (header.artists || []).map((a) => a.name).filter((n) => n && n !== 'null').join(', ');
   const subtitle = [artists, searchTextOf(header.subtitle), searchTextOf(header.description)].filter(Boolean).join(' • ');
   return { title: searchTextOf(header.title), subtitle, thumbnail: thumbUrlOf(header) };
 }
@@ -1253,7 +1253,22 @@ ipcMain.handle('search-all', async (_e, query, filter) => {
     const type = filter && filter !== 'all' ? filter : undefined;
     const data = await cached(`search:${type || 'all'}:${q}`, 300000, async () => {
       const search = await yt.music.search(q, type ? { type } : undefined);
-      return parseSearchAll(search);
+      const merged = parseSearchAll(search);
+      // Pull up to two continuation pages (filtered searches / shelves).
+      let cur = search;
+      for (let p = 0; p < 2; p++) {
+        if (!cur || !cur.has_continuation || typeof cur.getContinuation !== 'function') break;
+        const next = await cur.getContinuation().catch(() => null);
+        if (!next) break;
+        const more = parseSearchAll(next);
+        for (const key of Object.keys(merged.groups)) {
+          for (const it of more.groups[key]) {
+            if (!merged.groups[key].some((x) => x.id === it.id)) merged.groups[key].push(it);
+          }
+        }
+        cur = next;
+      }
+      return merged;
     });
     return { data };
   });

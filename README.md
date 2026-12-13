@@ -72,19 +72,18 @@ Playback works without signing in (login only needed for library/Premium).
   optional limusic-style mpv direct-playback engine (settings-selectable;
   the guest engine remains the fallback).
 
-## Known limitation: account watch-history upload
+## History: YouTube Music account only
 
-Playing through the hidden guest page does **not** register watch history
-on the signed-in YouTube account (verified experimentally: a track played
-for 65s+ signed-in did not appear in account history, even after waiting).
-Reading account history works (Library/History via the session cookie),
-and a local play history is kept for signed-out use and quick picks.
-Pear Desktop avoids this by keeping the official page as the visible main
-UI; Lunar's hidden-engine design trades that away for a fully custom UI.
-Continued playback after switching the guest to Browse (visible) mode
-also did not register in experiments. A genuine user click inside the
-visible official page (the Pear Desktop model) is untested here because
-the home shelf rows could not be located reliably for automation.
+Playback history is unified on the signed-in **YouTube Music** listening
+history (`FEmusic_history`); there is no local history store. The hidden
+guest page does not reliably send the watch-history pingback, so the main
+process registers each play explicitly with the signed-in WEB_REMIX
+session (`TrackInfo.addToWatchHistory()` plus periodic watch-time
+updates). Reading uses the raw `FEmusic_history` browse response (the
+`FEhistory` feed is the main YouTube watch history, a different product).
+Per-item deletion from the History page uses the item's menu feedback
+token (`HISTORY_DELETE`). Signed-out use has no history/quick picks
+falls back to the home feed.
 - Phase 5: light mode. Packaging/binary bundling (bundled `yt-dlp`/`ffmpeg`,
   installer builds) is deliberately last, after the look and features are
   complete. Lightweight measures already applied: adblock engine cached to
