@@ -113,11 +113,22 @@ function sampleArtworkRgb(url, onRgb) {
 }
 
 function applyAccentFromArtwork(url) {
+  if (currentSettings && currentSettings.accentColor) return; // manual override wins
   sampleArtworkRgb(url, (rgb) => {
+    if (currentSettings && currentSettings.accentColor) return;
     const root = document.documentElement.style;
     root.setProperty('--accent-rgb', rgb);
     root.setProperty('--accent', `rgb(${rgb})`);
   });
+}
+function applyManualAccent(hex) {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const root = document.documentElement.style;
+  root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
+  root.setProperty('--accent', `rgb(${r}, ${g}, ${b})`);
 }
 
 let activeBlur = els.blurA;
@@ -767,6 +778,70 @@ function renderSettingsPage() {
     });
     startRow.appendChild(b);
   }
+  const speedRow = row(general, '再生速度（既定）');
+  for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (Math.abs((st.playbackRate || 1) - v) < 0.001 ? ' active' : '');
+    b.textContent = `${v}x`;
+    b.addEventListener('click', () => {
+      st.playbackRate = v;
+      save({ playbackRate: v });
+      window.lunar.setSpeed(v);
+      speedRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
+    });
+    speedRow.appendChild(b);
+  }
+  toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
+  toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
+  toggle(general, '歌詞を自動で追従スクロール', st.lyricsAutoScroll !== false, (v) => { st.lyricsAutoScroll = v; save({ lyricsAutoScroll: v }); });
+  const accentRow = row(general, 'アクセントカラー（手動）');
+  const colorInp = document.createElement('input');
+  colorInp.type = 'color';
+  colorInp.className = 'settings-color';
+  colorInp.value = st.accentColor || '#a78bfa';
+  colorInp.addEventListener('input', () => {
+    st.accentColor = colorInp.value;
+    if (currentSettings) currentSettings.accentColor = colorInp.value;
+    applyManualAccent(colorInp.value);
+    save({ accentColor: colorInp.value });
+  });
+  const accentReset = document.createElement('button');
+  accentReset.type = 'button';
+  accentReset.className = 'chip';
+  accentReset.textContent = '自動に戻す';
+  accentReset.addEventListener('click', () => {
+    st.accentColor = '';
+    if (currentSettings) currentSettings.accentColor = '';
+    save({ accentColor: '' });
+    if (currentArtwork) applyAccentFromArtwork(currentArtwork);
+  });
+  accentRow.append(colorInp, accentReset);
+  const dlRow = row(general, 'ダウンロード先');
+  const dlLabel = document.createElement('span');
+  dlLabel.className = 's-val';
+  dlLabel.textContent = st.downloadDir || 'ミュージック / LunarMusic（既定）';
+  const dlBtn = document.createElement('button');
+  dlBtn.type = 'button';
+  dlBtn.className = 'chip';
+  dlBtn.textContent = 'フォルダを選択';
+  dlBtn.addEventListener('click', async () => {
+    const res = await window.lunar.pickDownloadDir().catch(() => null);
+    if (res && res.ok) {
+      st.downloadDir = res.dir;
+      save({ downloadDir: res.dir });
+      dlLabel.textContent = res.dir;
+    }
+  });
+  dlRow.append(dlLabel, dlBtn);
+  const privacy = group('履歴・プライバシー');
+  toggle(privacy, '再生をYouTube Music履歴に記録', st.recordYtmHistory !== false, (v) => { st.recordYtmHistory = v; save({ recordYtmHistory: v }); });
+  toggle(privacy, '検索履歴を保存', st.recordSearchHistory !== false, (v) => {
+    st.recordSearchHistory = v;
+    save({ recordSearchHistory: v });
+    if (!v) { try { localStorage.removeItem('lunar-recent-searches'); } catch { /* ignore */ } }
+  });
+  toggle(privacy, '検索候補に最近再生した曲を表示', st.showRecentPlays !== false, (v) => { st.showRecentPlays = v; save({ showRecentPlays: v }); });
 }
 
 function renderLibraryFilter(kind, restore) {
@@ -1107,6 +1182,7 @@ function recentSearches() {
   } catch { return []; }
 }
 function pushRecentSearch(q) {
+  if (currentSettings && currentSettings.recordSearchHistory === false) return;
   try {
     const next = [q, ...recentSearches().filter((x) => x !== q)].slice(0, 8);
     localStorage.setItem('lunar-recent-searches', JSON.stringify(next));
@@ -1183,7 +1259,7 @@ async function showSuggestions() {
   panel.textContent = '';
   panel.hidden = false;
   if (!q) {
-    const recents = recentSearches();
+    const recents = currentSettings && currentSettings.recordSearchHistory === false ? [] : recentSearches();
     if (recents.length) {
       const head = document.createElement('div');
       head.className = 'suggest-label suggest-label-row';
@@ -1203,6 +1279,7 @@ async function showSuggestions() {
       })));
     }
     try {
+      if (!(currentSettings && currentSettings.showRecentPlays === false)) {
       const h = await window.lunar.getHistory();
       if (seq !== suggestSeq) return;
       const items = ((h.page && h.page.sections && h.page.sections[0] && h.page.sections[0].items) || []).slice(0, 5);
@@ -1212,6 +1289,7 @@ async function showSuggestions() {
           hideSuggestions();
           window.lunar.playVideo(it.id, it.playlistId || '');
         })));
+      }
       }
     } catch { /* history unavailable */ }
     if (!panel.children.length) panel.hidden = true;
@@ -1285,6 +1363,10 @@ function updateLyricsActive(force) {
   lastActiveLineIdx = idx;
   const lines = els.sidePanelBody.querySelectorAll('.lyric-line');
   lines.forEach((el, i) => el.classList.toggle('active', i === idx));
+  if (force || (currentSettings && currentSettings.lyricsAutoScroll === false)) {
+    // manual setting off: only position once when the panel opens (force)
+    if (!force) return;
+  }
   if (force || Date.now() - lyricsManualAt > 4000) {
     const el = lines[idx];
     if (el) els.sidePanelBody.scrollTop = el.offsetTop - els.sidePanelBody.clientHeight / 2;
@@ -1451,6 +1533,10 @@ window.lunar.onState((s) => {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
     if (!firstToast && s.title) showToast(s);
+    const wantRate = currentSettings && currentSettings.playbackRate;
+    if (wantRate && Math.abs((s.playbackRate || 1) - wantRate) > 0.01 && !s.isAd) {
+      window.lunar.setSpeed(wantRate);
+    }
   }
   els.speedBtn.textContent = fmtSpeed(s.playbackRate);
   currentArtistId = s.artistId || '';
@@ -1529,6 +1615,7 @@ window.lunar.onMiniMode((m) => document.body.classList.toggle('mini-mode', m));
 window.lunar.getMode().then(applyMode);
 window.lunar.getSettings().then((st) => {
   currentSettings = st;
+  if (st && st.accentColor) applyManualAccent(st.accentColor);
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -1608,6 +1695,8 @@ els.speedBtn.addEventListener('click', () => {
   speedIdx = (speedIdx + 1) % SPEEDS.length;
   window.lunar.setSpeed(SPEEDS[speedIdx]);
   els.speedBtn.textContent = fmtSpeed(SPEEDS[speedIdx]);
+  if (currentSettings) currentSettings.playbackRate = SPEEDS[speedIdx];
+  window.lunar.setSettings({ playbackRate: SPEEDS[speedIdx] }).then((st) => { currentSettings = st; }).catch(() => {});
 });
 els.winMin.addEventListener('click', () => window.lunar.minimize());
 els.winMax.addEventListener('click', () => window.lunar.toggleMaximize());
@@ -1758,7 +1847,8 @@ else if (startView === 'queue') {
 } else {
   window.lunar.getSettings().then((st) => {
     currentSettings = st;
-      if (!st || st.startView !== 'player') els.homeBtn.click();
+    if (st && st.accentColor) applyManualAccent(st.accentColor);
+    if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }
 

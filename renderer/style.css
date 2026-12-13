@@ -739,6 +739,11 @@ body:not(.playing) .eq i { animation-play-state: paused; height: 5px; }
   border-radius: 10px; border: 1px solid var(--line);
   background: rgba(255,255,255,.08); color: var(--text);
 }
+.settings-color {
+  width: 52px; height: 34px; padding: 2px;
+  border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.08); cursor: pointer; flex: none;
+}
 
 /* ---------- YTM-style thumbnails: videos are 16:9 landscape ---------- */
 .thumb-wrap.video { width: 88px; height: 48px; }

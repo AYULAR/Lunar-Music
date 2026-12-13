@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, screen } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, screen, globalShortcut, Notification, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -442,6 +442,7 @@ function startPolling() {
         };
         lastState = state;
         registerYtmHistory(state);
+        maybeNotify(state);
         if (win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
         delay = mpvState.paused ? 1000 : 500;
       } else if (guest && !guest.webContents.isDestroyed() && !guest.webContents.isLoading()) {
@@ -459,6 +460,7 @@ function startPolling() {
               .catch((err) => console.log('[lunar] retry loadURL failed:', err.message));
           }
           registerYtmHistory(state);
+          maybeNotify(state);
           const savedVol = loadSettings().volume;
           if (savedVol != null && Math.abs((state.volume || 0) - savedVol) > 0.02 && Date.now() - lastVolumeApplyAt > 1500) {
             lastVolumeApplyAt = Date.now();
@@ -582,10 +584,37 @@ function createWindow() {
 
 /* ------------------------------- IPC ------------------------------- */
 
-ipcMain.handle('player:toggle', () => {
+function playerToggle() {
   if (useMpv()) { mpvSend(['cycle', 'pause']); return true; }
   return runInGuest(guest, guestToggle);
-});
+}
+function playerNext() {
+  if (customQueue.length) {
+    const nextItem = customQueue.shift();
+    return requestPlayVideo(nextItem.id, nextItem.playlistId || '', nextItem)
+      .then(() => ({ custom: true, item: nextItem }));
+  }
+  if (loadSettings().playbackEngine === 'mpv' && mpvMeta) {
+    return mpvAdvance(1).then((r) => r || { custom: false });
+  }
+  return runInGuest(guest, guestClick, 'next');
+}
+function playerPrev() {
+  if (useMpv()) return mpvAdvance(-1).then((r) => r || { custom: false });
+  return runInGuest(guest, guestClick, 'prev');
+}
+function applyMediaKeys() {
+  try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+  if (!loadSettings().mediaKeys) return;
+  const bind = (accel, fn) => {
+    try { globalShortcut.register(accel, () => { fn().catch(() => {}); }); } catch { /* unsupported */ }
+  };
+  bind('MediaPlayPause', () => Promise.resolve(playerToggle()));
+  bind('MediaNextTrack', () => playerNext());
+  bind('MediaPreviousTrack', () => playerPrev());
+  bind('MediaStop', () => Promise.resolve(playerToggle()));
+}
+ipcMain.handle('player:toggle', () => playerToggle());
 let customQueue = [];
 ipcMain.handle('queue:get', () => [...customQueue]);
 ipcMain.handle('queue:set', (_e, items) => {
@@ -601,17 +630,7 @@ ipcMain.handle('queue:play-next', (_e, item) => {
   return [...customQueue];
 });
 ipcMain.handle('queue:clear', () => { customQueue = []; return []; });
-ipcMain.handle('player:next', async () => {
-  if (customQueue.length) {
-    const nextItem = customQueue.shift();
-    await requestPlayVideo(nextItem.id, nextItem.playlistId || '', nextItem);
-    return { custom: true, item: nextItem };
-  }
-  if (loadSettings().playbackEngine === 'mpv' && mpvMeta) {
-    return (await mpvAdvance(1)) || { custom: false };
-  }
-  return runInGuest(guest, guestClick, 'next');
-});
+ipcMain.handle('player:next', () => playerNext());
 let miniMode = false;
 let preMiniBounds = null;
 ipcMain.handle('window:mini-mode', () => {
@@ -630,10 +649,7 @@ ipcMain.handle('window:mini-mode', () => {
   win.webContents.send('mini-mode-changed', miniMode);
   return miniMode;
 });
-ipcMain.handle('player:prev', async () => {
-  if (useMpv()) return (await mpvAdvance(-1)) || { custom: false };
-  return runInGuest(guest, guestClick, 'prev');
-});
+ipcMain.handle('player:prev', () => playerPrev());
 ipcMain.handle('player:shuffle', () => {
   if (useMpv()) { mpvShuffle = !mpvShuffle; return mpvShuffle; }
   return runInGuest(guest, guestClick, 'shuffle');
@@ -815,7 +831,9 @@ const SETTINGS_DEFAULTS = {
   eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true,
   fadeInSec: 0, outputDeviceId: '', skipSilence: false,
   toastEnabled: true, startView: 'home', playbackEngine: 'guest',
-  volume: 0.8
+  volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
+  accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
+  showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -1011,6 +1029,7 @@ let historyFinalSent = false;
 let lastAudioApplyAt = 0;
 let lastVolumeApplyAt = 0;
 function registerYtmHistory(state) {
+  if (loadSettings().recordYtmHistory === false) return;
   if (!state || !state.videoId || state.isAd) return;
   if (state.paused) {
     if (historyInfo && historyInfoId === state.videoId && !historyFinalSent) {
@@ -1045,6 +1064,21 @@ function registerYtmHistory(state) {
     historyInfo.updateWatchTime(state.currentTime || 0).catch((err) => console.log('[lunar] history watchtime failed:', err.message));
     apiCache.delete('history-account');
   }
+}
+
+let lastNotifyId = '';
+function maybeNotify(state) {
+  if (!loadSettings().notifyOnTrackChange) return;
+  if (!state || !state.videoId || state.paused || state.isAd || !state.title) return;
+  if (state.videoId === lastNotifyId) return;
+  const first = !lastNotifyId;
+  lastNotifyId = state.videoId;
+  if (first) return;
+  try {
+    if (Notification.isSupported()) {
+      new Notification({ title: state.title, body: state.artist || '' }).show();
+    }
+  } catch { /* notifications unavailable */ }
 }
 
 /* ---- Generic typed parsing for search / artist / album / playlist / home ---- */
@@ -1537,10 +1571,20 @@ ipcMain.handle('library:save-track', async (_e, id) => {
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('set-settings', async (_e, patch) => {
   const next = saveSettings(patch || {});
+  if (patch && patch.mediaKeys !== undefined) applyMediaKeys();
   if (guest && !guest.webContents.isDestroyed()) {
     await runInGuest(guest, guestApplyAudio, next);
   }
   return next;
+});
+ipcMain.handle('dialog:pick-download-dir', async () => {
+  try {
+    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    if (res.canceled || !res.filePaths.length) return { ok: false };
+    return { ok: true, dir: res.filePaths[0] };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 });
 ipcMain.handle('list-audio-outputs', async () => {
   const fallback = [{ deviceId: '', label: 'デフォルト' }];
@@ -1668,7 +1712,7 @@ async function downloadById(id) {
     return { ok: false, error: 'invalid track id' };
   }
   downloading = true;
-  const outDir = path.join(app.getPath('music'), 'LunarMusic');
+  const outDir = loadSettings().downloadDir || path.join(app.getPath('music'), 'LunarMusic');
   try { fs.mkdirSync(outDir, { recursive: true }); } catch {}
   const template = path.join(outDir, '%(artist)s - %(title)s.%(ext)s');
   const url = `https://music.youtube.com/watch?v=${id}`;
@@ -1821,6 +1865,8 @@ if (process.env.AURA_TEST_SEARCH) {
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   createWindow();
+  applyMediaKeys();
 });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

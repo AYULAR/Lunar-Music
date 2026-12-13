@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('lunar', {
   getHistory: () => ipcRenderer.invoke('get-history'),
   deleteHistoryItem: (id) => ipcRenderer.invoke('history:delete-item', id),
   saveTrack: (id) => ipcRenderer.invoke('library:save-track', id),
+  pickDownloadDir: () => ipcRenderer.invoke('dialog:pick-download-dir'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   setSettings: (patch) => ipcRenderer.invoke('set-settings', patch),
   listAudioOutputs: () => ipcRenderer.invoke('list-audio-outputs'),
