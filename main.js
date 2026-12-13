@@ -1326,6 +1326,21 @@ ipcMain.handle('open-playlist', (_e, id) => withYt(async (yt) => {
   const page = await cached(`playlist:${id}`, 600000, async () => {
     const playlist = await yt.music.getPlaylist(String(id));
     const tracks = collectTyped(playlist).filter((i) => i.kind === 'song' || i.kind === 'video');
+    // Pull remaining pages for long playlists.
+    try {
+      let cur = playlist;
+      let guard = 0;
+      while (cur && cur.has_continuation && guard++ < 12 && tracks.length < 1000) {
+        const next = await cur.getContinuation().catch(() => null);
+        if (!next) break;
+        let added = 0;
+        for (const it of collectTyped(next).filter((i) => i.kind === 'song' || i.kind === 'video')) {
+          if (!tracks.some((t) => t.id === it.id)) { tracks.push(it); added++; }
+        }
+        cur = next;
+        if (!added) break;
+      }
+    } catch { /* keep first page */ }
     const info = headerInfo(playlist.header);
     info.subtitle = [info.subtitle, `${tracks.length}曲`, trackTotal(tracks)].filter(Boolean).join(' • ');
     return { ...info, kind: 'playlist', sections: [{ title: '収録曲', items: tracks }], playAll: tracks[0] ? { id: tracks[0].id, playlistId: String(id), title: tracks[0].title, subtitle: tracks[0].subtitle, thumbnail: tracks[0].thumbnail } : null };
@@ -1340,7 +1355,7 @@ async function fetchHomePage() {
       try {
         const auth = await getAuthedInnertube();
         if (auth) {
-          const histItems = await fetchYtmHistoryItems(auth).catch(() => null);
+          const histItems = await fetchYtmHistoryItems(auth, 1).catch(() => null);
           if (histItems) quickPicks = histItems.slice(0, 6);
         }
       } catch { /* fall through to home feed below */ }
@@ -1456,11 +1471,11 @@ function findContinuationToken(node) {
   }
   return '';
 }
-async function fetchYtmHistoryItems(auth) {
+async function fetchYtmHistoryItems(auth, maxPages = 6) {
   const items = [];
   const seen = new Set();
   let token = '';
-  for (let page = 0; page < 6; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const body = { browseId: 'FEmusic_history', client: 'YTMUSIC' };
     if (token) body.continuation = token;
     const raw = await auth.actions.execute('/browse', body);
