@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Lunar Music — unofficial, stylish YouTube Music desktop client (custom UI, official page plays in the background)",
   "main": "main.js",
+  "bin": {
+    "lunarctl": "./tools/lunarctl.mjs"
+  },
   "author": "",
   "license": "MIT",
   "scripts": {

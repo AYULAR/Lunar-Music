@@ -798,6 +798,25 @@ function renderSettingsPage() {
   }
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
+  toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; save({ apiEnabled: v }); });
+  const apiPortRow = row(general, 'APIポート');
+  const apiPortSel = document.createElement('select');
+  apiPortSel.className = 'settings-select';
+  for (const p of [26538, 26539, 8080, 8765, 9000, 10000]) {
+    const o = document.createElement('option');
+    o.value = String(p);
+    o.textContent = p === 26538 ? '26538（Pear互換・既定）' : String(p);
+    apiPortSel.appendChild(o);
+  }
+  if (st.apiPort && ![26538, 26539, 8080, 8765, 9000, 10000].includes(Number(st.apiPort))) {
+    const o = document.createElement('option');
+    o.value = String(st.apiPort);
+    o.textContent = String(st.apiPort);
+    apiPortSel.appendChild(o);
+  }
+  apiPortSel.value = String(st.apiPort || 26538);
+  apiPortSel.addEventListener('change', () => { st.apiPort = Number(apiPortSel.value); save({ apiPort: st.apiPort }); });
+  apiPortRow.appendChild(apiPortSel);
   toggle(general, '歌詞を自動で追従スクロール', st.lyricsAutoScroll !== false, (v) => { st.lyricsAutoScroll = v; save({ lyricsAutoScroll: v }); });
   slider(general, '歌詞のフォントサイズ', 12, 22, 1, st.lyricsFontSize || 15, (v) => `${v}px`, (v) => { st.lyricsFontSize = v; applyLyricsSize(v); save({ lyricsFontSize: v }); });
   const accentRow = row(general, 'アクセントカラー（手動）');

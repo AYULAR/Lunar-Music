@@ -112,6 +112,39 @@ npm start
 First launch opens `music.youtube.com` in the background; log in there
 (Browse mode) once — the session persists.
 
+## Local API & CLI (`lunarctl`)
+
+Enable **APIサーバー** in Settings and Lunar serves a Pear Desktop
+compatible HTTP API on `http://127.0.0.1:26538/api/v1` (loopback only,
+no auth — same trust model as the Pear plugin's local mode). Control
+and state shapes mirror Pear's API Server plugin (`/song`, `/volume`,
+`/repeat-mode`, `/shuffle`, `/like-state`, `/queue`, `/queue/next`,
+`/seek-to`, `/switch-repeat`, …), so existing Pear tooling (status
+widgets, Stream Deck, oh-my-posh segment) can talk to Lunar. Lunar
+extensions: `GET /state`, `POST /play-song`, `POST /focus`.
+Volume POST accepts `0–100` (Pear style) or a `0–1` fraction.
+
+```sh
+node tools/lunarctl.mjs status          # or: npm link && lunarctl status
+node tools/lunarctl.mjs play YOASOBI 怪物   # search & play first hit
+node tools/lunarctl.mjs volume 40
+node tools/lunarctl.mjs queue add YOASOBI 群青
+node tools/lunarctl.mjs repeat ALL
+```
+
+Port can be changed in Settings (or `LUNAR_API_PORT` for the CLI).
+
+### Hum-to-search: not feasible today
+
+YouTube's hum/sing search is a server-side Google ML service (audio →
+melody fingerprint matched against the full catalog). There is no
+public InnerTube endpoint for it (`youtubei.js` has none), and
+fingerprint services such as AudD/Shazam identify *recordings*, not
+humming. Reproducing it would require either Google's private service
+or building a melody database for the whole catalog, so it is not
+implemented. A recording button wired to a recognition API could be
+added later as an experiment, with the caveat above.
+
 ## Architecture
 
 - `main.js` — Electron main process. Owns the window, a hidden
