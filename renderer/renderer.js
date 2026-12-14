@@ -57,8 +57,7 @@ let lastLyricsId = '';
 let currentSettings = null;
 let lyricsManualAt = 0;
 let libraryItems = [];
-let savedPageScroll = 0;
-let savedPageKey = '';
+const savedPageScrolls = new Map();
 let savedSearchScroll = 0;
 let savedSearchQuery = '';
 let navSeq = 0;
@@ -181,8 +180,7 @@ function setView(name) {
   if (name === 'player') { openExpanded(); return; }
   closeExpanded();
   if (currentView === 'page') {
-    savedPageScroll = els.pageSections.scrollTop;
-    savedPageKey = els.pageTitle.textContent;
+    savedPageScrolls.set(els.pageTitle.textContent, els.pageSections.scrollTop);
   }
   if (currentView === 'search') {
     savedSearchScroll = els.searchList.scrollTop;
@@ -669,9 +667,8 @@ function greeting() {
   return 'こんばんは';
 }
 function restorePageScroll() {
-  if (savedPageKey && savedPageKey === els.pageTitle.textContent) {
-    els.pageSections.scrollTop = savedPageScroll;
-  }
+  const saved = savedPageScrolls.get(els.pageTitle.textContent);
+  if (saved) els.pageSections.scrollTop = saved;
 }
 function renderSettingsPage() {
   const st = currentSettings || { eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true, fadeInSec: 0, outputDeviceId: '' };
@@ -1469,6 +1466,14 @@ async function renderQueuePanelContent() {
     wrap.className = 'section-items';
     items.forEach((item, i) => wrap.appendChild(makeRow(item, i)));
     officialBox.append(h, wrap);
+    const curRow = currentVideoId ? wrap.querySelector(`[data-vid="${CSS.escape(currentVideoId)}"]`) : null;
+    if (curRow) {
+      requestAnimationFrame(() => {
+        const bodyRect = els.sidePanelBody.getBoundingClientRect();
+        const rowRect = curRow.getBoundingClientRect();
+        els.sidePanelBody.scrollTop += rowRect.top - bodyRect.top - 90;
+      });
+    }
   }
 }
 async function openQueuePanel() {
@@ -1500,12 +1505,13 @@ async function openLyricsPanel() {
     // Body may currently show the queue; re-render cached lines.
     els.sidePanelBody.textContent = '';
     const cachedLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines;
-    for (const line of cachedLines) {
+    cachedLines.forEach((line, idx) => {
       const p = document.createElement('div');
       p.className = 'lyric-line';
+      p.dataset.idx = String(idx);
       p.textContent = line;
       els.sidePanelBody.appendChild(p);
-    }
+    });
     updateLyricsActive(true);
     return;
   }
@@ -1523,16 +1529,29 @@ async function openLyricsPanel() {
   lastActiveLineIdx = -1;
   els.sidePanelBody.textContent = '';
   const displayLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : res.lines;
-  for (const line of displayLines) {
+  displayLines.forEach((line, idx) => {
     const p = document.createElement('div');
     p.className = 'lyric-line';
+    p.dataset.idx = String(idx);
     p.textContent = line;
     els.sidePanelBody.appendChild(p);
-  }
+  });
   if (!displayLines.length) els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
   lyricsManualAt = 0;
   updateLyricsActive(true);
 }
+
+document.addEventListener('click', (e) => {
+  const lineEl = e.target && e.target.closest ? e.target.closest('.lyric-line') : null;
+  if (!lineEl) return;
+  const idx = Number(lineEl.dataset.idx);
+  if (!isFinite(idx)) return;
+  const entry = panelLyricsSynced && panelLyricsSynced[idx];
+  if (entry && isFinite(entry.t)) { window.lunar.seek(entry.t); return; }
+  // Unsynced lyrics: approximate the position proportionally.
+  const total = panelLyricsLines.length;
+  if (duration > 0 && total > 0) window.lunar.seek(duration * Math.min(1, idx / total));
+});
 
 let lastToastId = '';
 let toastTimer = null;
@@ -1742,7 +1761,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   const t = e.target;
-  if (t && t.matches && t.matches('input, textarea, [contenteditable]')) return;
+  if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
   const k = e.key.toLowerCase();
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); }
   else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); }
@@ -1795,12 +1814,35 @@ els.barVolume.addEventListener('input', () => {
   els.volume.value = els.barVolume.value;
   window.lunar.volume(els.barVolume.value / 100);
 });
-els.barSeek.addEventListener('click', (e) => {
+function barSeekToClientX(x) {
   if (!duration) return;
   const r = els.barSeek.getBoundingClientRect();
-  const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const pct = Math.max(0, Math.min(1, (x - r.left) / r.width));
   window.lunar.seek(pct * duration);
+}
+let barSeeking = false;
+let barSeekLast = 0;
+els.barSeek.addEventListener('pointerdown', (e) => {
+  if (!duration) return;
+  barSeeking = true;
+  try { els.barSeek.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  barSeekToClientX(e.clientX);
+  barSeekLast = Date.now();
 });
+els.barSeek.addEventListener('pointermove', (e) => {
+  if (!barSeeking) return;
+  const now = Date.now();
+  if (now - barSeekLast < 120) return;
+  barSeekLast = now;
+  barSeekToClientX(e.clientX);
+});
+const endBarSeek = (e) => {
+  if (!barSeeking) return;
+  barSeeking = false;
+  barSeekToClientX(e.clientX);
+};
+els.barSeek.addEventListener('pointerup', endBarSeek);
+els.barSeek.addEventListener('pointercancel', endBarSeek);
 els.searchNavBtn.addEventListener('click', () => {
   if (lastQuery && currentView !== 'search') {
     pushCurrentNav();
@@ -1817,6 +1859,14 @@ els.repeatBtn.addEventListener('click', () => window.lunar.repeat());
 els.volume.addEventListener('input', () => {
   els.barVolume.value = els.volume.value;
   window.lunar.volume(els.volume.value / 100);
+});
+document.querySelectorAll('.volume svg.icon').forEach((icon) => {
+  icon.setAttribute('title', 'ミュート切替');
+  icon.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.lunar.mute();
+  });
 });
 function bindVolumeWheel(el) {
   if (!el) return;

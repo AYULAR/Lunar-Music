@@ -1373,7 +1373,10 @@ ipcMain.handle('search-all', async (_e, query, filter) => {
   const q = String(query || '').trim();
   if (!q) return { ok: false, error: 'empty query' };
   return withYt(async (yt) => {
-    const type = filter && filter !== 'all' ? filter : undefined;
+    // youtubei.js encodes the filter as a SearchFilter field name, which is
+    // singular (song/video/album/artist/playlist); the UI passes plurals.
+    const FILTER_TYPES = { songs: 'song', videos: 'video', albums: 'album', artists: 'artist', playlists: 'playlist', song: 'song', video: 'video', album: 'album', artist: 'artist', playlist: 'playlist' };
+    const type = filter && filter !== 'all' ? (FILTER_TYPES[filter] || filter) : undefined;
     const data = await cached(`search:${type || 'all'}:${q}`, 300000, async () => {
       const search = await yt.music.search(q, type ? { type } : undefined);
       const merged = parseSearchAll(search);
