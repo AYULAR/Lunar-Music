@@ -136,26 +136,30 @@ function guestSetVideoChrome(on) {
   }
   return true;
 }
-function guestToggleQueuePanel() {
-  var btn = document.querySelector('[aria-label="再生リスト"]');
-  if (btn) btn.click();
-  return true;
-}
-function guestVideoPaused() {
-  var v = document.querySelector('video');
-  return v ? v.paused : null;
-}
-function guestResumePlayback() {
-  var v = document.querySelector('video');
-  if (v && v.paused) {
-    try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
-  }
-  return true;
-}
 function guestGetQueue() {
+  // Each queue item element carries its playlistPanelVideoRenderer data in
+  // `data` (videoId/title/byline/thumbnail), available even while the guest
+  // queue panel is closed. (The <img> is a lazy placeholder until the panel
+  // opens, so ids must not be scraped from img.src.)
+  var textOf = function (t) {
+    return t && t.runs ? t.runs.map(function (r) { return r.text || ''; }).join('') : '';
+  };
   var items = [...document.querySelectorAll('ytmusic-player-queue-item')];
   return items.slice(0, 50).map(function (e) {
     var lines = (e.textContent || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    var d = e.data || null;
+    if (d && d.videoId) {
+      var thumbs = (d.thumbnail && d.thumbnail.thumbnails) || [];
+      return {
+        kind: 'song',
+        id: d.videoId,
+        title: textOf(d.title) || lines[0] || '',
+        subtitle: textOf(d.longBylineText) || textOf(d.shortBylineText) || lines[1] || '',
+        duration: textOf(d.lengthText) || (lines.length > 1 ? lines[lines.length - 1] : ''),
+        thumbnail: thumbs.length ? thumbs[thumbs.length - 1].url || '' : '',
+        playlistId: ''
+      };
+    }
     var img = e.querySelector('img');
     var src = img ? img.src : '';
     var m = src.match(/\/vi\/([A-Za-z0-9_-]{11})\//);
@@ -1713,19 +1717,18 @@ ipcMain.handle('list-audio-outputs', async () => {
 async function fetchGuestQueueItems(videoId) {
   if (loadSettings().playbackEngine === 'mpv' || !guestReady()) return null;
   try {
-    // Guest queue items usually remain in the DOM, so they can be read without
-    // clicking the guest queue button. Clicking that button pauses guest
-    // playback in this embedded context (verified), so only toggle it when
-    // the DOM has no usable items yet, and resume playback afterwards.
-    let items = await runInGuest(guest, guestGetQueue);
-    const usable = items && items.length && items.some((i) => i.id === String(videoId || ''));
-    if (!usable) {
-      const wasPaused = await runInGuest(guest, guestVideoPaused);
-      await runInGuest(guest, guestToggleQueuePanel);
-      await new Promise((r) => setTimeout(r, 1200));
-      items = await runInGuest(guest, guestGetQueue);
-      await runInGuest(guest, guestToggleQueuePanel);
-      if (wasPaused === false) await runInGuest(guest, guestResumePlayback);
+    // Read the guest queue from item element data — never click the guest
+    // queue button: in this embedded context that click pauses playback
+    // for as long as the panel stays open (verified). Items can take a
+    // moment to render after a track change, so retry a few times.
+    let items = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const read = await runInGuest(guest, guestGetQueue);
+      if (read && read.length) {
+        items = read;
+        if (!videoId || read.some((i) => i.id === String(videoId))) break;
+      }
+      await new Promise((r) => setTimeout(r, 300));
     }
     if (items && items.length) return items;
   } catch { /* fall through to UpNext fetch below */ }
