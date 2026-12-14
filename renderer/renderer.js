@@ -1505,13 +1505,12 @@ async function openLyricsPanel() {
     // Body may currently show the queue; re-render cached lines.
     els.sidePanelBody.textContent = '';
     const cachedLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines;
-    cachedLines.forEach((line, idx) => {
+    for (const line of cachedLines) {
       const p = document.createElement('div');
       p.className = 'lyric-line';
-      p.dataset.idx = String(idx);
       p.textContent = line;
       els.sidePanelBody.appendChild(p);
-    });
+    }
     updateLyricsActive(true);
     return;
   }
@@ -1529,29 +1528,16 @@ async function openLyricsPanel() {
   lastActiveLineIdx = -1;
   els.sidePanelBody.textContent = '';
   const displayLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : res.lines;
-  displayLines.forEach((line, idx) => {
+  for (const line of displayLines) {
     const p = document.createElement('div');
     p.className = 'lyric-line';
-    p.dataset.idx = String(idx);
     p.textContent = line;
     els.sidePanelBody.appendChild(p);
-  });
+  }
   if (!displayLines.length) els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
   lyricsManualAt = 0;
   updateLyricsActive(true);
 }
-
-document.addEventListener('click', (e) => {
-  const lineEl = e.target && e.target.closest ? e.target.closest('.lyric-line') : null;
-  if (!lineEl) return;
-  const idx = Number(lineEl.dataset.idx);
-  if (!isFinite(idx)) return;
-  const entry = panelLyricsSynced && panelLyricsSynced[idx];
-  if (entry && isFinite(entry.t)) { window.lunar.seek(entry.t); return; }
-  // Unsynced lyrics: approximate the position proportionally.
-  const total = panelLyricsLines.length;
-  if (duration > 0 && total > 0) window.lunar.seek(duration * Math.min(1, idx / total));
-});
 
 let lastToastId = '';
 let toastTimer = null;
