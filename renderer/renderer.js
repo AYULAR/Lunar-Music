@@ -2255,8 +2255,8 @@ function makeCurrentQueueRow(item) {
 }
 // One unified queue list showing the full sequence (already-played prefix,
 // current track in place, then upcoming tracks) and scrolling the current
-// track into view. Drag-reorder applies to upcoming rows of the seeded
-// queue; in guest mode the list is display-only.
+// track into view. Every row except the current one can be drag-reordered
+// in the seeded queue; in guest mode the list is display-only.
 let queueFlashId = '';
 let queueScrollToCurrentPending = false;
 let lastQueueSig = '';
@@ -2264,6 +2264,11 @@ function attachQueueDrag(row, fromIndex, wrap) {
   row.classList.add('queue-draggable');
   row.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    // Read the index fresh from the dataset: in-place moves update it
+    // without a re-render, so the captured index can go stale.
+    const dragFrom = Number(row.dataset.cidx);
+    if (Number.isNaN(dragFrom)) return;
+    const currentIdAtStart = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
     const startY = e.clientY;
     const rect0 = row.getBoundingClientRect();
     let dragging = false;
@@ -2316,16 +2321,33 @@ function attachQueueDrag(row, fromIndex, wrap) {
         if (el === placeholder) break;
         if (el !== row && el.classList && el.classList.contains('search-row')) insertIdx++;
       }
-      resetVisual();
       const items = panelQueue.items.slice();
-      const moved = items.splice(fromIndex, 1)[0];
-      if (!moved) return;
+      const moved = items.splice(dragFrom, 1)[0];
+      if (!moved) { resetVisual(); return; }
       const finalIdx = Math.min(insertIdx, items.length);
-      if (finalIdx === fromIndex) return;
+      if (finalIdx === dragFrom) { resetVisual(); return; }
       items.splice(finalIdx, 0, moved);
-      queueFlashId = moved.id;
-      panelQueue = await window.lunar.setCustomQueue({ items, index: panelQueue.index });
-      renderQueuePanelContent();
+      const newIndex = currentIdAtStart ? items.findIndex((i) => i.id === currentIdAtStart) : panelQueue.index;
+      // Commit in place: drop the dragged row where the placeholder is
+      // instead of re-rendering the whole list (no refresh/flicker).
+      if (placeholder && placeholder.parentNode === wrap) placeholder.replaceWith(row);
+      else wrap.appendChild(row);
+      placeholder = null;
+      row.classList.remove('queue-row-dragging');
+      row.style.cssText = '';
+      let pos = 0;
+      for (const el of wrap.querySelectorAll('.search-row')) {
+        if (currentIdAtStart && el.dataset.vid === currentIdAtStart) delete el.dataset.cidx;
+        else el.dataset.cidx = String(pos);
+        pos++;
+      }
+      try {
+        panelQueue = await window.lunar.setCustomQueue({ items, index: newIndex >= 0 ? newIndex : panelQueue.index });
+        row.classList.add('queue-flash');
+        setTimeout(() => row.classList.remove('queue-flash'), 3200);
+      } catch {
+        renderQueuePanelContent();
+      }
     };
     const onCancel = () => {
       cleanupListeners();
@@ -2368,7 +2390,7 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
       row.classList.add('queue-flash');
       flashRow = row;
     }
-    if (customActive && i > currentIndex) {
+    if (customActive && i !== currentIndex) {
       row.dataset.cidx = String(i);
       row.title = 'ドラッグで並べ替え';
       attachQueueDrag(row, i, wrap);
