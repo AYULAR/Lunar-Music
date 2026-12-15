@@ -271,14 +271,16 @@ function guestInstallVisualizer() {
     g.an.getByteFrequencyData(d);
     var raw = [];
     var n = 48;
-    var maxBin = Math.min(d.length, 800);
+    // ~10 kHz cutoff like cava's default: bands above that are near
+    // silence in most music and made the right edge dive off a cliff.
+    var maxBin = Math.min(d.length, 440);
     for (var i = 0; i < n; i++) {
       var lo = Math.max(1, Math.floor(Math.pow(maxBin, i / n)));
       var hi = Math.max(lo + 1, Math.floor(Math.pow(maxBin, (i + 1) / n)));
       var sum = 0;
       var c = 0;
       for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
-      raw.push(c ? (sum / c) / 255 : 0);
+      raw.push(c ? ((sum / c) / 255) * (1 + 1.4 * Math.pow(i / (n - 1), 2.5)) : 0);
     }
     // Single global rolling peak (not per-band) so the spectral shape
     // survives: bass towers, treble stays short — like a real spectrum.

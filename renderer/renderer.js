@@ -307,13 +307,17 @@ function drawVizCanvas(dtMs) {
   const capH = Math.max(2, bw * 0.22);
   const peakDecay = Math.exp(-dt / 1100);
   ctx.fillStyle = grad;
+  let prevV = 0;
   for (let i = 0; i < bars; i++) {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
     const pos = (i / (bars - 1)) * (VIZ_BANDS - 1);
     const loI = Math.floor(pos);
     const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
     const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    const v = Math.pow(Math.min(1, Math.max(0, bandV) + breathe * idle), 1.05);
+    // Limit per-bar drops so the high end tapers in a slope instead of
+    // falling off a cliff at the right edge.
+    const v = Math.max(Math.pow(Math.min(1, Math.max(0, bandV) + breathe * idle), 1.05), prevV * 0.72);
+    prevV = v;
     vizPeaks[i] = Math.max(v, vizPeaks[i] * peakDecay);
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
@@ -1394,7 +1398,7 @@ function renderSettingsPage() {
   toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; save({ limiter: v }); });
   toggle(audio, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
   slider(audio, 'ビジュアライザーの強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; save({ vizIntensity: v }); applyVizIntensity(v); });
-  slider(audio, 'ビジュアライザーのバー太さ', 0.3, 0.95, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
+  slider(audio, 'ビジュアライザーのバー太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
   slider(audio, 'ビジュアライザーのバー高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
   const countRow = row(audio, 'ビジュアライザーのバンド数');
   for (const n of [64, 32, 16]) {
