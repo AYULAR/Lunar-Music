@@ -696,6 +696,7 @@ function startPolling() {
       }
       maybeUpdateDiscord();
       checkSleepTimer();
+      maybeSendNextUp();
     } catch { /* guest navigating; retry next tick */ }
     setTimeout(tick, delay);
   };
@@ -1187,7 +1188,7 @@ const SETTINGS_DEFAULTS = {
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
-  discordPresence: false, discordClientId: '', visualizer: true
+  discordPresence: false, discordClientId: '', visualizer: true, sidebarPlaylistsCollapsed: false
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -2420,6 +2421,37 @@ ipcMain.handle('sleep-timer:clear', () => {
   broadcastSleepTimer();
   return sleepTimer;
 });
+
+/* ---- Next-up announcement (last ~8 seconds of a track) ---- */
+let nextUpSentFor = '';
+async function maybeSendNextUp() {
+  const s = lastState;
+  if (!s || !s.videoId || !s.duration || s.paused || s.isAd) return;
+  const remain = s.duration - s.currentTime;
+  if (remain > 8 || remain < 0) return;
+  if (nextUpSentFor === s.videoId) return;
+  let next = null;
+  if (queueIndex >= 0 && queueList[queueIndex + 1]) {
+    next = queueList[queueIndex + 1];
+  } else {
+    const items = await fetchGuestQueueItems(s.videoId).catch(() => null);
+    if (items) {
+      const i = items.findIndex((x) => x.id === s.videoId);
+      next = i >= 0 ? items[i + 1] || null : null;
+    }
+  }
+  if (!next) { nextUpSentFor = s.videoId; return; }
+  if (nextUpSentFor === s.videoId) return;
+  nextUpSentFor = s.videoId;
+  if (win && !win.webContents.isDestroyed()) {
+    win.webContents.send('next-up-show', {
+      id: next.id,
+      title: next.title || '',
+      artist: String(next.artistName || next.subtitle || '').split(' • ')[0] || '',
+      artwork: next.thumbnail || ''
+    });
+  }
+}
 
 /* ---- Discord Rich Presence (local IPC, no dependencies) ----
    Speaks Discord's local socket protocol directly: handshake, then

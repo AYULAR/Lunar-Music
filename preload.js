@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('lunar', {
   setSleepTimerTrackEnd: () => ipcRenderer.invoke('sleep-timer:set-track-end'),
   clearSleepTimer: () => ipcRenderer.invoke('sleep-timer:clear'),
   onSleepTimer: (cb) => ipcRenderer.on('sleep-timer-state', (_e, s) => cb(s)),
+  onNextUp: (cb) => ipcRenderer.on('next-up-show', (_e, info) => cb(info)),
   onMode: (cb) => ipcRenderer.on('mode-changed', (_e, m) => cb(m)),
   onDownloadProgress: (cb) => ipcRenderer.on('download-progress', (_e, p) => cb(p))
 });

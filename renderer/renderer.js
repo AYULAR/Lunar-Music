@@ -8,6 +8,7 @@ const els = {
   shuffleBtn: $('shuffleBtn'), repeatBtn: $('repeatBtn'),
   modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
   playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'),
+  nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), speedBtn: $('speedBtn'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
@@ -220,42 +221,47 @@ function drawVizCanvas() {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  const gap = Math.max(2, availW * 0.005);
-  const bw = (availW - gap * (bars + 1)) / bars;
-  const maxH = vizCanvasH * 0.42;
+  // Smooth spectral wave (filled area + glowing crest) instead of bars:
+  // reads as an aurora silhouette, not a fence of sticks.
+  const maxH = vizCanvasH * 0.4;
   const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${rgb}, .85)`);
-  grad.addColorStop(0.6, `rgba(${rgb}, .55)`);
-  grad.addColorStop(1, `rgba(${rgb}, .3)`);
-  const barX = (i) => left + gap + i * (bw + gap);
-  // Soft glow underlay pass (wider, fainter bars behind the main ones).
+  grad.addColorStop(0, `rgba(${rgb}, .5)`);
+  grad.addColorStop(0.55, `rgba(${rgb}, .2)`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  const pts = vizBandCurrent.map((v, i) => ({
+    x: left + (availW * (i + 0.5)) / bars,
+    y: vizCanvasH - Math.max(2, v * maxH)
+  }));
+  const traceWave = (close) => {
+    ctx.beginPath();
+    if (close) ctx.moveTo(left, vizCanvasH);
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (close) ctx.lineTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i].x + pts[i + 1].x) / 2;
+      const my = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last.x, last.y);
+    if (close) {
+      ctx.lineTo(left + availW, vizCanvasH);
+      ctx.closePath();
+    }
+  };
+  traceWave(true);
   ctx.fillStyle = grad;
-  ctx.globalAlpha = 0.35;
-  for (let i = 0; i < bars; i++) {
-    const h = Math.max(2, vizBandCurrent[i] * maxH);
-    const wide = bw * 2.1;
-    ctx.fillRect(barX(i) + bw / 2 - wide / 2, vizCanvasH - h, wide, h);
-  }
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < bars; i++) {
-    const h = Math.max(2, vizBandCurrent[i] * maxH);
-    const x = barX(i);
-    const y = vizCanvasH - h;
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, bw, h, Math.min(bw / 2, 6));
-      ctx.fill();
-    } else {
-      ctx.fillRect(x, y, bw, h);
-    }
-    if (h > 8) {
-      ctx.fillStyle = 'rgba(255, 255, 255, .4)';
-      ctx.fillRect(x, y, bw, Math.max(2, h * 0.14));
-      ctx.fillStyle = grad;
-    }
-  }
-  ctx.fillStyle = `rgba(${rgb}, .5)`;
-  ctx.fillRect(left, vizCanvasH - Math.max(2, vizCanvasH * 0.003), availW, Math.max(2, vizCanvasH * 0.003));
+  ctx.fill();
+  // Crest: soft glow pass + bright core line along the wave top.
+  traceWave(false);
+  ctx.strokeStyle = `rgba(${rgb}, .22)`;
+  ctx.lineWidth = Math.max(4, vizCanvasW * 0.004);
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  traceWave(false);
+  ctx.strokeStyle = `rgba(${rgb}, .75)`;
+  ctx.lineWidth = Math.max(1.5, vizCanvasW * 0.0012);
+  ctx.stroke();
   // Slow drifting dust motes over the bars (ambient second-screen feel).
   if (!vizParticles.length) {
     for (let i = 0; i < 42; i++) {
@@ -1977,6 +1983,10 @@ function updateLyricsActive(force) {
   }
 }
 let panelQueue = { items: [], index: -1 };
+let sidebarPlaylistsCollapsed = false;
+function applySidebarCollapse() {
+  if (els.sidebarPlaylists) els.sidebarPlaylists.classList.toggle('collapsed', sidebarPlaylistsCollapsed);
+}
 let panelOfficialItems = [];
 let panelCurrentIndex = -1;
 function makeCurrentQueueRow(item) {
@@ -2197,6 +2207,8 @@ window.lunar.onState((s) => {
   // reporting the previous track; don't let it overwrite the optimistic
   // title/artwork/progress that were shown instantly on click.
   const staleForPending = !!pendingOptimisticId && s.videoId !== pendingOptimisticId;
+  if (!els.nextUp.hidden && nextUpFromId && s.videoId && s.videoId !== nextUpFromId) hideNextUp();
+  else if (!els.nextUp.hidden && s.duration && s.currentTime < s.duration - 12) hideNextUp();
   if (s.title && !staleForPending) { els.title.textContent = s.title; els.miniTitle.textContent = s.title; currentTitleText = s.title; }
   if (s.artist && !staleForPending) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
   if (!staleForPending) {
@@ -2292,6 +2304,7 @@ window.lunar.getSettings().then((st) => {
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
   if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); }
+  if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -2333,6 +2346,14 @@ function loadSidebarPlaylists() {
 }
 loadSidebarPlaylists();
 refreshMyPlaylists();
+document.getElementById('sidebarPlaylistsToggle')?.addEventListener('click', (e) => {
+  if (e.target.closest('#sidebarNewPlaylistBtn')) return;
+  sidebarPlaylistsCollapsed = !sidebarPlaylistsCollapsed;
+  applySidebarCollapse();
+  window.lunar.setSettings({ sidebarPlaylistsCollapsed }).then((st) => {
+    if (st && currentSettings && typeof currentSettings === 'object') Object.assign(currentSettings, st);
+  }).catch(() => {});
+});
 
 /* ---------------- controls ---------------- */
 async function playNextAction() {
@@ -2448,6 +2469,21 @@ els.playerAddBtn.addEventListener('click', () => {
     subtitle: currentArtistText,
     thumbnail: els.art && els.art.src ? els.art.src : ''
   });
+});
+let nextUpFromId = '';
+function hideNextUp() {
+  if (!els.nextUp || els.nextUp.hidden) return;
+  els.nextUp.classList.remove('show');
+  setTimeout(() => { els.nextUp.hidden = true; }, 520);
+}
+window.lunar.onNextUp((info) => {
+  if (!info || !els.nextUp) return;
+  nextUpFromId = currentVideoId || '';
+  els.nextUpThumb.src = info.artwork || '';
+  els.nextUpTitle.textContent = info.title || '';
+  els.nextUpArtist.textContent = info.artist || '';
+  els.nextUp.hidden = false;
+  requestAnimationFrame(() => els.nextUp.classList.add('show'));
 });
 let sleepTimerState = null;
 function refreshSleepBtn() {
@@ -2650,6 +2686,7 @@ else if (startView === 'queue') {
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
     if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); }
+    if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }

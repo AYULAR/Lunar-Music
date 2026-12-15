@@ -177,7 +177,29 @@ body.expanded #ambientClock { opacity: .85; }
   width: 26px; height: 26px; border-radius: 7px; margin-right: 9px;
   vertical-align: -7px; object-fit: contain;
 }
-#sidebar .brand::before { display: none; }
+.next-up {
+  position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 12px); z-index: 45;
+  display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px;
+  border-radius: 999px; border: 1px solid var(--line);
+  background: rgba(18, 16, 28, .72); backdrop-filter: blur(20px) saturate(150%);
+  box-shadow: 0 18px 44px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.10);
+  opacity: 0; transition: opacity .5s ease, transform .5s var(--ease-out); pointer-events: none;
+}
+body.expanded .next-up { bottom: 28px; }
+.next-up.show { opacity: 1; transform: translate(-50%, 0); }
+body.light .next-up {
+  background: rgba(255,255,255,.78);
+  box-shadow: 0 18px 44px rgba(34,30,46,.18), inset 0 1px 0 rgba(255,255,255,.7);
+}
+.next-up img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; flex: none; }
+.next-up-meta { display: flex; flex-direction: column; text-align: left; min-width: 0; }
+.next-up-label { font-size: 9px; letter-spacing: .34em; color: rgb(var(--accent-rgb)); font-weight: 700; }
+#nextUpTitle { font-size: 13.5px; font-weight: 600; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+#nextUpArtist { font-size: 11.5px; color: var(--sub); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-sec-toggle { cursor: pointer; user-select: none; }
+.sidebar-sec-chevron { display: inline-block; margin-right: 5px; font-size: 10px; transition: transform .35s var(--ease-out); }
+#sidebarPlaylists.collapsed .sidebar-sec-chevron { transform: rotate(-90deg); }
+#sidebarPlaylists.collapsed #sidebarPlaylistItems { display: none; }
 #sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
@@ -594,11 +616,7 @@ body:not(.has-art) #miniArt { visibility: hidden; }
 
 /* ---------- polish ---------- */
 #sidebar .brand { position: relative; }
-#sidebar .brand::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--accent); box-shadow: 0 0 12px rgba(var(--accent-rgb), .9);
-  margin-right: 9px; vertical-align: 2px;
-}
+
 .page-hero img { box-shadow: 0 18px 44px rgba(var(--accent-rgb), .32), 0 14px 36px rgba(0,0,0,.5); }
 :focus-visible { outline: 2px solid rgba(var(--accent-rgb), .75); outline-offset: 2px; }
 .page-sections::-webkit-scrollbar-thumb, .search-list::-webkit-scrollbar-thumb, .lyrics-body::-webkit-scrollbar-thumb { background: transparent; }
