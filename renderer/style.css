@@ -138,6 +138,9 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .glass-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .glass-btn .icon { width: 15px; height: 15px; fill: currentColor; }
 #queueBtn .icon, #lyricsBtn .icon { width: 17px; height: 17px; }
+.view-actions .glass-btn { height: 38px; padding: 0 15px; font-size: 13.5px; }
+.view-actions .glass-btn .icon { width: 18px; height: 18px; }
+.view-actions #queueBtn .icon, .view-actions #lyricsBtn .icon { width: 20px; height: 20px; }
 
 /* ---------- player layout ---------- */
 #playerView {
