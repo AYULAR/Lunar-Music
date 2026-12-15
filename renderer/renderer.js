@@ -171,7 +171,7 @@ function vizLoop() {
   vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
   vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
   setVizVars(vizCurrent.bass, vizCurrent.level);
-  if (document.body.classList.contains('expanded')) {
+  if (document.body.classList.contains('expanded') && !document.body.classList.contains('closing')) {
     sizeVizCanvas();
     drawVizCanvas(dt);
   }
@@ -213,7 +213,7 @@ function applyVizParams(st) {
   if (Number.isFinite(s)) vizSensitivity = Math.max(0.3, Math.min(3, s));
   if (Number.isFinite(r)) vizResponse = Math.max(0, Math.min(100, r));
   if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
-  if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(2.5, ce));
+  if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -1597,7 +1597,7 @@ function renderSettingsPage() {
   slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, '上限', 0.5, 1.8, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); save({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, '上限', 0.5, 3.0, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); save({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
   slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
   const countRow = row(viz, 'バンド数');

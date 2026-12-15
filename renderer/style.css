@@ -161,6 +161,9 @@ body.viz-on.has-art #jacketBlur { opacity: calc(.5 + var(--viz-level, 0) * .45);
 }
 body.expanded.viz-on #vizCanvas { opacity: calc(.34 * var(--viz-alpha, .8)); }
 body.light.expanded.viz-on #vizCanvas { opacity: calc(.46 * var(--viz-alpha, .8)); }
+/* Closing the expanded player: fade the visualizer out fast with the
+   panel instead of lingering at full intensity through the close. */
+body.closing.expanded.viz-on #vizCanvas { opacity: 0; transition: opacity .16s ease; }
 #ambientClock {
   position: fixed; top: 62px; right: 26px; z-index: 3; text-align: right;
   pointer-events: none; opacity: 0; transition: opacity .8s ease;
