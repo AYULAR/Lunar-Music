@@ -2252,118 +2252,180 @@ let queueScrollToCurrentPending = false;
 let lastQueueSig = '';
 let queueDragActive = false;
 let queueRerenderPending = false;
-function attachQueueDrag(row, fromIndex, wrap) {
-  row.classList.add('queue-draggable');
-  row.addEventListener('pointerdown', (e) => {
-    if (e.button !== undefined && e.button !== 0) return;
-    if (e.target.closest && e.target.closest('button')) return;
-    // Read the index fresh from the dataset: in-place moves update it
-    // without a re-render, so the captured index can go stale.
-    const dragFrom = Number(row.dataset.cidx);
-    if (Number.isNaN(dragFrom)) return;
-    try { row.setPointerCapture(e.pointerId); } catch { /* not critical */ }
-    queueDragActive = true;
-    const currentIdAtStart = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
-    const startY = e.clientY;
-    const rect0 = row.getBoundingClientRect();
-    let dragging = false;
-    let placeholder = null;
-    const suppressClick = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
-    const cleanupListeners = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-    };
-    const resetVisual = () => {
-      if (placeholder) placeholder.remove();
-      row.classList.remove('queue-row-dragging');
-      row.style.cssText = '';
-    };
-    const onMove = (ev) => {
-      const dy = ev.clientY - startY;
-      if (!dragging && Math.abs(dy) < 6) return;
-      if (!dragging) {
-        dragging = true;
-        placeholder = document.createElement('div');
-        placeholder.className = 'queue-drop-placeholder';
-        placeholder.style.height = `${rect0.height}px`;
-        placeholder.style.pointerEvents = 'none';
-        row.after(placeholder);
-        row.classList.add('queue-row-dragging');
-        row.style.width = `${rect0.width}px`;
-        row.style.position = 'fixed';
-        row.style.left = `${rect0.left}px`;
-        row.style.top = `${rect0.top}px`;
-        row.style.margin = '0';
-        row.style.pointerEvents = 'none';
-        document.addEventListener('click', suppressClick, true);
-      }
-      row.style.transform = `translateY(${dy}px) scale(1.01)`;
-      const candidates = Array.from(wrap.children).filter((el) => el.dataset && el.dataset.cidx !== undefined && el !== row);
-      let inserted = false;
-      for (const sib of candidates) {
-        const r = sib.getBoundingClientRect();
-        if (ev.clientY < r.top + r.height / 2) { wrap.insertBefore(placeholder, sib); inserted = true; break; }
-      }
-      if (!inserted) wrap.appendChild(placeholder);
-    };
-    const flushPendingRerender = () => {
-      queueDragActive = false;
-      if (queueRerenderPending) {
-        queueRerenderPending = false;
-        renderQueuePanelContent();
-      }
-    };
-    const onUp = async () => {
-      cleanupListeners();
-      setTimeout(() => document.removeEventListener('click', suppressClick, true), 80);
-      if (!dragging) { flushPendingRerender(); return; }
-      let insertIdx = 0;
-      for (const el of wrap.children) {
-        if (el === placeholder) break;
-        if (el !== row && el.classList && el.classList.contains('search-row')) insertIdx++;
-      }
-      const items = panelQueue.items.slice();
-      const moved = items.splice(dragFrom, 1)[0];
-      if (!moved) { resetVisual(); flushPendingRerender(); return; }
-      const finalIdx = Math.min(insertIdx, items.length);
-      if (finalIdx === dragFrom) { resetVisual(); flushPendingRerender(); return; }
-      items.splice(finalIdx, 0, moved);
-      const newIndex = currentIdAtStart ? items.findIndex((i) => i.id === currentIdAtStart) : panelQueue.index;
-      // Commit in place: drop the dragged row where the placeholder is
-      // instead of re-rendering the whole list (no refresh/flicker).
-      if (placeholder && placeholder.parentNode === wrap) placeholder.replaceWith(row);
-      else wrap.appendChild(row);
-      placeholder = null;
-      row.classList.remove('queue-row-dragging');
-      row.style.cssText = '';
-      let pos = 0;
-      for (const el of wrap.querySelectorAll('.search-row')) {
-        el.dataset.cidx = String(pos);
-        pos++;
-      }
-      try {
-        panelQueue = await window.lunar.setCustomQueue({ items, index: newIndex >= 0 ? newIndex : panelQueue.index });
-        row.classList.add('queue-flash');
-        setTimeout(() => row.classList.remove('queue-flash'), 3200);
-      } catch {
-        queueRerenderPending = true;
-      }
-      flushPendingRerender();
-    };
-    const onCancel = () => {
-      cleanupListeners();
-      document.removeEventListener('click', suppressClick, true);
-      if (dragging) resetVisual();
-      flushPendingRerender();
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-  });
+let lastQueueRows = [];
+let lastQueueCustomActive = false;
+let queueDragState = null;
+function queueDragResetVisual(st) {
+  if (st.placeholder) st.placeholder.remove();
+  if (st.row) {
+    st.row.classList.remove('queue-row-dragging');
+    st.row.style.cssText = '';
+  }
 }
+function queueDragFinish(commit) {
+  const st = queueDragState;
+  queueDragState = null;
+  queueDragActive = false;
+  if (!st) return;
+  document.removeEventListener('click', st.suppressClick, true);
+  if (!commit) {
+    queueDragResetVisual(st);
+    if (queueRerenderPending) {
+      queueRerenderPending = false;
+      renderQueuePanelContent();
+    }
+  }
+}
+async function queueDragPointerDown(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  const row = e.target.closest ? e.target.closest('.search-row') : null;
+  if (!row || !els.sidePanelBody.contains(row)) return;
+  if (e.target.closest && e.target.closest('button')) return;
+  const cidx = Number(row.dataset.cidx);
+  if (Number.isNaN(cidx)) return;
+  // Recover from any stale drag state (lost pointerup, etc.).
+  if (queueDragState) queueDragFinish(false);
+  queueDragActive = true;
+  const st = {
+    row,
+    wrap: row.parentElement,
+    fromIndex: cidx,
+    currentId: panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id,
+    startY: e.clientY,
+    rect0: row.getBoundingClientRect(),
+    dragging: false,
+    placeholder: null,
+    suppressClick: (ev) => { ev.preventDefault(); ev.stopPropagation(); }
+  };
+  queueDragState = st;
+  try { row.setPointerCapture(e.pointerId); } catch { /* not critical */ }
+  // In guest (official) queue mode there is no custom queue yet:
+  // seed one from the displayed rows so dragging works there too.
+  if (!lastQueueCustomActive && lastQueueRows.length) {
+    try {
+      panelQueue = await window.lunar.setCustomQueue({ items: lastQueueRows.slice(), index: panelCurrentIndex });
+      lastQueueCustomActive = true;
+    } catch { /* keep dragging against panelQueue as-is */ }
+    st.currentId = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
+    st.fromIndex = Number(row.dataset.cidx);
+  }
+}
+function queueDragMove(e) {
+  const st = queueDragState;
+  if (!st || !st.row) return;
+  if (!document.contains(st.row)) { queueDragFinish(false); return; }
+  const dy = e.clientY - st.startY;
+  if (!st.dragging && Math.abs(dy) < 6) return;
+  const body = els.sidePanelBody;
+  const bodyRect = body.getBoundingClientRect();
+  if (e.clientY < bodyRect.top + 36) body.scrollTop -= 14;
+  else if (e.clientY > bodyRect.bottom - 36) body.scrollTop += 14;
+  if (!st.dragging) {
+    st.dragging = true;
+    // Capture row centers in the ORIGINAL layout: insertion follows
+    // the standard center-crossing rule against these fixed points
+    // (live rects shift mid-drag and made small drags unreliable).
+    st.mids = Array.from(st.wrap.children)
+      .filter((el) => el.classList && el.classList.contains('search-row') && el !== st.row)
+      .map((el) => { const r = el.getBoundingClientRect(); return { el, mid: r.top + r.height / 2 }; });
+    st.startScrollTop = body.scrollTop;
+    const placeholder = document.createElement('div');
+    placeholder.className = 'queue-drop-placeholder';
+    placeholder.style.height = `${st.rect0.height}px`;
+    placeholder.style.pointerEvents = 'none';
+    st.row.after(placeholder);
+    st.placeholder = placeholder;
+    st.row.classList.add('queue-row-dragging');
+    st.row.style.width = `${st.rect0.width}px`;
+    st.row.style.position = 'fixed';
+    st.row.style.left = `${st.rect0.left}px`;
+    st.row.style.top = `${st.rect0.top}px`;
+    st.row.style.margin = '0';
+    st.row.style.pointerEvents = 'none';
+    document.addEventListener('click', st.suppressClick, true);
+  }
+  st.row.style.transform = `translateY(${e.clientY - st.startY}px) scale(1.01)`;
+  const y = e.clientY + (body.scrollTop - (st.startScrollTop || 0));
+  // Direction-aware crossing: equality at the target row's center
+  // must count as "reached" (down: pass it, up: reach it), otherwise
+  // one-slot drags ending exactly on the neighbour never swap.
+  const upward = e.clientY - st.startY < 0;
+  let inserted = false;
+  for (const m of st.mids || []) {
+    if (upward ? y <= m.mid : y < m.mid) { st.wrap.insertBefore(st.placeholder, m.el); inserted = true; break; }
+  }
+  if (!inserted) st.wrap.appendChild(st.placeholder);
+}
+async function queueDragUp() {
+  const st = queueDragState;
+  if (!st) return;
+  const wasDragging = st.dragging;
+  const placeholder = st.placeholder;
+  const row = st.row;
+  const wrap = st.wrap;
+  const fromIndex = st.fromIndex;
+  queueDragState = null;
+  queueDragActive = false;
+  setTimeout(() => document.removeEventListener('click', st.suppressClick, true), 80);
+  if (!wasDragging) {
+    if (queueRerenderPending) { queueRerenderPending = false; renderQueuePanelContent(); }
+    return;
+  }
+  let insertIdx = 0;
+  for (const el of wrap.children) {
+    if (el === placeholder) break;
+    if (el !== row && el.classList && el.classList.contains('search-row')) insertIdx++;
+  }
+  const items = panelQueue.items.slice();
+  const moved = items.splice(fromIndex, 1)[0];
+  if (!moved) {
+    queueDragResetVisual(st);
+    if (queueRerenderPending) { queueRerenderPending = false; renderQueuePanelContent(); }
+    return;
+  }
+  const finalIdx = Math.min(insertIdx, items.length);
+  if (finalIdx === fromIndex) {
+    queueDragResetVisual(st);
+    if (queueRerenderPending) { queueRerenderPending = false; renderQueuePanelContent(); }
+    return;
+  }
+  items.splice(finalIdx, 0, moved);
+  const newIndex = st.currentId ? items.findIndex((i) => i.id === st.currentId) : panelQueue.index;
+  // Commit in place: drop the dragged row where the placeholder is
+  // instead of re-rendering the whole list (no refresh/flicker).
+  if (placeholder && placeholder.parentNode === wrap) placeholder.replaceWith(row);
+  else wrap.appendChild(row);
+  row.classList.remove('queue-row-dragging');
+  row.style.cssText = '';
+  let pos = 0;
+  for (const el of wrap.querySelectorAll('.search-row')) {
+    el.dataset.cidx = String(pos);
+    pos++;
+  }
+  try {
+    panelQueue = await window.lunar.setCustomQueue({ items, index: newIndex >= 0 ? newIndex : panelQueue.index });
+    row.classList.add('queue-flash');
+    setTimeout(() => row.classList.remove('queue-flash'), 3200);
+  } catch {
+    queueRerenderPending = true;
+  }
+  if (queueRerenderPending) {
+    queueRerenderPending = false;
+    renderQueuePanelContent();
+  }
+}
+function queueDragCancel() {
+  queueDragFinish(false);
+}
+els.sidePanelBody.addEventListener('pointerdown', queueDragPointerDown);
+window.addEventListener('pointermove', queueDragMove);
+window.addEventListener('pointerup', queueDragUp);
+window.addEventListener('pointercancel', queueDragCancel);
+window.addEventListener('blur', queueDragCancel);
 function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   panelCurrentIndex = currentIndex;
+  lastQueueRows = rows;
+  lastQueueCustomActive = customActive;
   const prevScroll = els.sidePanelBody.scrollTop;
   container.textContent = '';
   const head = document.createElement('div');
@@ -2393,11 +2455,9 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
       row.classList.add('queue-flash');
       flashRow = row;
     }
-    if (customActive) {
-      row.dataset.cidx = String(i);
-      row.title = 'ドラッグで並べ替え';
-      attachQueueDrag(row, i, wrap);
-    }
+    row.dataset.cidx = String(i);
+    row.classList.add('queue-draggable');
+    if (customActive) row.title = 'ドラッグで並べ替え';
     wrap.appendChild(row);
   });
   if (queueFlashId) queueFlashId = '';
