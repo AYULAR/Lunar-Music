@@ -675,7 +675,7 @@ function startPolling() {
             }
           }
           prevPolledVideoId = state.videoId || prevPolledVideoId;
-          if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused) {
+          if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused && !playlistToggleInFlight) {
             await runInGuest(guest, guestPlay);
           }
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && !state.paused) pendingPlayVideoId = null;
@@ -2406,8 +2406,9 @@ async function playlistLibraryToggle(auth, playlistId, add) {
   if (!guestReady()) return { ok: false, error: 'プレイヤーが準備できていません' };
   const bare = barePlaylistId(playlistId);
   const prevUrl = guest.webContents.getURL();
-  const prevTime = lastState && lastState.currentTime ? lastState.currentTime : 0;
-  const wasPlaying = !!(lastState && !lastState.paused && !lastState.isAd);
+  const beforeState = await runInGuest(guest, guestGetState).catch(() => null);
+  const prevTime = beforeState && beforeState.currentTime ? beforeState.currentTime : (lastState && lastState.currentTime ? lastState.currentTime : 0);
+  const wasPlaying = !!(beforeState && !beforeState.paused && !beforeState.isAd);
   let result = { ok: false, error: 'ライブラリへの追加に失敗しました' };
   playlistToggleInFlight = true;
   const waitForGuestUrl = async (needle, timeoutMs) => {
@@ -2451,6 +2452,17 @@ async function playlistLibraryToggle(auth, playlistId, add) {
             const st = await runInGuest(guest, guestGetState).catch(() => null);
             if (st && !st.paused) break;
             await runInGuest(guest, guestPlay);
+            await new Promise((r) => setTimeout(r, 800));
+          }
+        } else {
+          // The guest may autoplay on watch-page load; enforce the
+          // pre-toggle paused state, and drop any pending-play intent
+          // for this track so the poll loop doesn't restart it either.
+          if (vid && pendingPlayVideoId === vid) pendingPlayVideoId = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const st = await runInGuest(guest, guestGetState).catch(() => null);
+            if (st && st.paused) break;
+            await runInGuest(guest, guestPause);
             await new Promise((r) => setTimeout(r, 800));
           }
         }
