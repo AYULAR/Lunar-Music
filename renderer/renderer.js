@@ -136,7 +136,7 @@ themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
 // Reduced motion is an app setting (default on), independent of the OS.
-let reduceMotionSetting = true;
+let reduceMotionSetting = false;
 function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
   document.body.classList.toggle('reduced-motion', reduceMotionSetting);
@@ -1174,7 +1174,7 @@ function renderSettingsPage() {
     });
     themeRow.appendChild(b);
   }
-  toggle(general, '視差を減らす', st.reduceMotion !== false, (v) => { st.reduceMotion = v; save({ reduceMotion: v }); applyReduceMotion(v); });
+  toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; save({ reduceMotion: v }); applyReduceMotion(v); });
   const speedRow = row(general, '再生速度（既定）');
   for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
     const b = document.createElement('button');
@@ -2126,7 +2126,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.accentColor) applyManualAccent(st.accentColor);
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
-  if (st) applyReduceMotion(st.reduceMotion !== false);
+  if (st) applyReduceMotion(st.reduceMotion === true);
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -2428,7 +2428,7 @@ else if (startView === 'queue') {
     if (st && st.accentColor) applyManualAccent(st.accentColor);
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
-    if (st) applyReduceMotion(st.reduceMotion !== false);
+    if (st) applyReduceMotion(st.reduceMotion === true);
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }
@@ -2492,7 +2492,7 @@ if (splashEl) {
   window.addEventListener('keydown', hideSplash, { once: true });
   // App setting (default on) replaces the OS media query for motion.
   window.lunar.getSettings().then((st) => {
-    if (st && st.reduceMotion !== false) hideSplash();
+    if (st && st.reduceMotion === true) hideSplash();
   }).catch(() => {});
 }
 
