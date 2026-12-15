@@ -1225,6 +1225,7 @@ function renderSettingsPage() {
   dlRow.append(dlLabel, dlBtn);
   const privacy = group('履歴・プライバシー');
   toggle(privacy, '再生をYouTube Music履歴に記録', st.recordYtmHistory !== false, (v) => { st.recordYtmHistory = v; save({ recordYtmHistory: v }); });
+  toggle(privacy, '前回の再生状況を復元', st.resumePlayback !== false, (v) => { st.resumePlayback = v; save({ resumePlayback: v }); });
   toggle(privacy, '検索履歴を保存', st.recordSearchHistory !== false, (v) => {
     st.recordSearchHistory = v;
     save({ recordSearchHistory: v });

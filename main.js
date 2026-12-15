@@ -575,6 +575,11 @@ function startPolling() {
           delay = state.paused ? 1000 : 500;
         }
       }
+      if (lastState) {
+        if (prevPolledPaused === false && lastState.paused) savePlaybackStateNow(true);
+        prevPolledPaused = !!lastState.paused;
+        savePlaybackStateNow(false);
+      }
     } catch { /* guest navigating; retry next tick */ }
     setTimeout(tick, delay);
   };
@@ -651,6 +656,10 @@ function createWindow() {
       runInGuest(guest, guestSetVolume, loadSettings().volume != null ? loadSettings().volume : 0.8);
       if (videoMode) runInGuest(guest, guestSetVideoChrome, true);
     });
+    if (!playbackRestored) {
+      playbackRestored = true;
+      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
+    }
     const testId = process.env.AURA_TEST_VIDEO_ID;
     if (testId && !testNavigated && /music\.youtube\.com\/?$/.test(guest.webContents.getURL())) {
       testNavigated = true;
@@ -910,6 +919,7 @@ ipcMain.on('mode:set', (_e, next) => setMode(next));
 ipcMain.handle('mode:get', () => mode);
 
 async function requestPlayVideo(id, playlistId, meta) {
+  lastPlayMeta = { id, playlistId: playlistId || (meta && meta.playlistId) || '', meta: meta || null };
   if (loadSettings().playbackEngine === 'mpv') {
     const item = {
       kind: (meta && meta.kind) || 'song', id,
@@ -1054,7 +1064,7 @@ const SETTINGS_DEFAULTS = {
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
-  apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark'
+  apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -1245,6 +1255,87 @@ async function mpvAdvance(dir) {
    (addToWatchHistory + periodic watch-time updates). */
 let lastHistoryId = '';
 let prevPolledVideoId = '';
+let lastPlayMeta = null;
+let lastPlaybackSaveAt = 0;
+let prevPolledPaused = true;
+let playbackRestored = false;
+function savePlaybackStateNow(force) {
+  const st = loadSettings();
+  if (st.resumePlayback === false) return;
+  const s = lastState;
+  if (!s || !s.videoId || !s.duration) return;
+  const now = Date.now();
+  if (!force && now - lastPlaybackSaveAt < 5000) return;
+  lastPlaybackSaveAt = now;
+  const metaOk = lastPlayMeta && lastPlayMeta.id === s.videoId;
+  saveSettings({
+    playbackState: {
+      videoId: s.videoId,
+      playlistId: metaOk ? lastPlayMeta.playlistId || '' : '',
+      meta: metaOk && lastPlayMeta.meta ? lastPlayMeta.meta : {
+        kind: 'song', title: s.title || '', subtitle: s.artist || '', thumbnail: s.artwork || ''
+      },
+      positionSec: Math.round(s.currentTime || 0),
+      durationSec: Math.round(s.duration || 0),
+      paused: !!s.paused,
+      rate: s.playbackRate || 1,
+      shuffle: !!s.shuffleActive,
+      repeatMode: apiRepeatMode(),
+      queueList: queueIndex >= 0 ? [...queueList] : [],
+      queueIndex,
+      savedAt: now
+    }
+  });
+}
+async function restorePlaybackState() {
+  const st = loadSettings();
+  const ps = st.playbackState;
+  if (st.resumePlayback === false || !ps || !ps.videoId) return;
+  if (Array.isArray(ps.queueList) && ps.queueList.length) {
+    queueList = ps.queueList;
+    queueIndex = Math.max(0, Math.min(queueList.length - 1, Number(ps.queueIndex) || 0));
+  }
+  const list = ps.playlistId && /^[A-Za-z0-9_-]+$/.test(String(ps.playlistId)) ? `&list=${ps.playlistId}` : '';
+  if (loadSettings().playbackEngine === 'mpv') {
+    await requestPlayVideo(ps.videoId, ps.playlistId || '', ps.meta || null);
+    if (ps.positionSec > 2) {
+      setTimeout(() => playerSeek(Math.min(ps.positionSec, Math.max(0, (ps.durationSec || ps.positionSec + 2) - 2))), 2500);
+    }
+    // Restore always starts paused; the user presses play when ready.
+    setTimeout(() => playerPause(), 3500);
+    console.log('[lunar] playback state restored (mpv, paused):', ps.videoId);
+    return;
+  }
+  guest.webContents.loadURL(`https://music.youtube.com/watch?v=${ps.videoId}${list}`).catch(() => {});
+  const deadline = Date.now() + 25000;
+  let applied = false;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 600));
+    if (!guest || guest.webContents.isDestroyed() || guest.webContents.isLoading()) continue;
+    const s = await runInGuest(guest, guestGetState).catch(() => null);
+    if (!s || s.videoId !== ps.videoId || !s.duration) continue;
+    if (ps.positionSec > 2) {
+      await runInGuest(guest, guestSeek, Math.min(ps.positionSec, Math.max(0, s.duration - 2)));
+    }
+    // Restore always starts paused (the guest may autoplay on load).
+    await runInGuest(guest, guestPause);
+    applied = true;
+    break;
+  }
+  if (!applied) return;
+  try {
+    if (ps.shuffle) {
+      await runInGuest(guest, guestClick, 'shuffle');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const clicks = ps.repeatMode === 'ALL' ? 1 : ps.repeatMode === 'ONE' ? 2 : 0;
+    for (let i = 0; i < clicks; i++) {
+      await runInGuest(guest, guestClick, 'repeat');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  } catch { /* shuffle/repeat restore is best effort */ }
+  console.log('[lunar] playback state restored (paused):', ps.videoId, 'at', ps.positionSec);
+}
 let historyInfo = null;
 let historyInfoId = '';
 let historyPingAt = 0;
@@ -2070,6 +2161,7 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   const next = saveSettings(patch || {});
   if (patch && patch.mediaKeys !== undefined) applyMediaKeys();
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
+  if (patch && patch.resumePlayback === false) saveSettings({ playbackState: null });
   if (guest && !guest.webContents.isDestroyed()) {
     await runInGuest(guest, guestApplyAudio, next);
     if (patch && patch.recordYtmHistory !== undefined) {
@@ -2611,6 +2703,6 @@ app.whenReady().then(() => {
   applyMediaKeys();
   syncApiServer();
 });
-app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } stopApiServer(); });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } savePlaybackStateNow(true); stopApiServer(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
