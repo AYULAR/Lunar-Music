@@ -4,7 +4,7 @@ const els = {
   art: $('art'), artFrame: $('artFrame'), artStage: $('artStage'),
   playBtn: $('playBtn'),
   seek: $('seek'), curTime: $('curTime'), durTime: $('durTime'),
-  volume: $('volume'),
+  volume: $('volume'), status: $('statusText'),
   shuffleBtn: $('shuffleBtn'), repeatBtn: $('repeatBtn'),
   modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
   playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'),
@@ -808,6 +808,7 @@ function optimisticPlay(item) {
     document.body.classList.remove('has-art');
   }
   document.body.classList.add('playing');
+  els.status.textContent = '読み込み中';
   document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => el.classList.remove('current'));
   document.querySelectorAll(`[data-vid="${CSS.escape(item.id)}"]`).forEach((el) => el.classList.add('current'));
 }
@@ -2976,6 +2977,7 @@ window.lunar.onState((s) => {
   }
   const playingForUi = playing || !!(pendingOptimisticId && s.videoId === pendingOptimisticId);
   document.body.classList.toggle('playing', playingForUi);
+  els.status.textContent = s.isAd ? '広告を再生中' : (playing ? '再生中' : (pendingOptimisticId && s.videoId === pendingOptimisticId ? '読み込み中' : '一時停止中'));
   els.shuffleBtn.classList.toggle('active', !!s.shuffleActive);
   setRepeatMode(els.repeatBtn, s.repeatLabel);
   els.barShuffle.classList.toggle('active', !!s.shuffleActive);
