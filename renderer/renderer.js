@@ -148,6 +148,7 @@ let visualizerSetting = true;
 let vizTarget = { bass: 0, level: 0 };
 let vizBarWidthRatio = 0.66;
 let vizBarMaxH = 0.26;
+let vizBarCount = 64;
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -193,10 +194,11 @@ function applyVizIntensity(v) {
   const n = Number(v);
   document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
 }
-function applyVizBars(w, h) {
-  const wn = Number(w), hn = Number(h);
+function applyVizBars(w, h, count) {
+  const wn = Number(w), hn = Number(h), cn = Number(count);
   if (Number.isFinite(wn)) vizBarWidthRatio = Math.max(0.1, Math.min(1, wn));
   if (Number.isFinite(hn)) vizBarMaxH = Math.max(0.05, Math.min(0.6, hn));
+  if (Number.isFinite(cn) && [16, 32, 64].includes(cn)) vizBarCount = cn;
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -289,7 +291,7 @@ function drawVizCanvas(dtMs) {
   // the motion smooth — none of the pegged, stepping "fence" look.
   const maxH = vizCanvasH * vizBarMaxH;
   const idle = 1 - vizCurrent.level;
-  const bars = 64;
+  const bars = vizBarCount;
   const slot = availW / bars;
   const bw = Math.max(2, slot * vizBarWidthRatio);
   const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
@@ -392,6 +394,37 @@ function applyManualAccent(hex) {
 }
 
 let activeBlur = els.blurA;
+const rejectedArtUrls = new Set();
+let currentArtVideoId = '';
+function ytimgDowngrade(url) {
+  if (/\/maxresdefault\.jpg/.test(url)) return url.replace('/maxresdefault.jpg', '/sddefault.jpg');
+  if (/\/sddefault\.jpg/.test(url)) return url.replace('/sddefault.jpg', '/hqdefault.jpg');
+  return '';
+}
+function showArtworkUrl(url) {
+  currentArtwork = url;
+  document.body.classList.add('has-art');
+  els.art.src = url;
+  applyAccentFromArtwork(url);
+  setBlurArtwork(url);
+}
+function rejectArtwork(bad) {
+  if (bad) rejectedArtUrls.add(bad);
+  const down = bad ? ytimgDowngrade(bad) : '';
+  if (down && !rejectedArtUrls.has(down)) { showArtworkUrl(down); return; }
+  if (optimisticThumbUrl && optimisticThumbForId && optimisticThumbForId === currentArtVideoId && !rejectedArtUrls.has(optimisticThumbUrl)) { showArtworkUrl(optimisticThumbUrl); return; }
+  currentArtwork = '';
+  els.art.removeAttribute('src');
+  document.body.classList.remove('has-art');
+}
+els.art.addEventListener('load', () => {
+  // i.ytimg.com serves a 120x90 "three dots" placeholder for missing
+  // thumbnail sizes; never let it stand in for real artwork.
+  if (els.art.naturalWidth === 120 && els.art.naturalHeight === 90) rejectArtwork(els.art.src);
+});
+els.art.addEventListener('error', () => {
+  if (els.art.src) rejectArtwork(els.art.src);
+});
 function setBlurArtwork(url) {
   const next = activeBlur === els.blurA ? els.blurB : els.blurA;
   next.src = url;
@@ -552,7 +585,9 @@ function goPlayer() {
 function hiResThumb(url, size = 1200) {
   if (!url) return url;
   if (/i\.ytimg\.com\//.test(url)) {
-    return url.replace(/\/(mqdefault|hqdefault|sddefault|default)\.jpg/, '/maxresdefault.jpg');
+    // sddefault is the safe ceiling: maxresdefault is missing for many
+    // videos and YouTube answers with a 120x90 placeholder image.
+    return url.replace(/\/(mqdefault|hqdefault|sddefault|default)\.jpg/, '/sddefault.jpg');
   }
   return url.replace(/=([sw])\d+(?:-h\d+)?/, (m, kind) => (kind === 's' ? `=s${size}` : `=w${size}-h${size}`));
 }
@@ -581,6 +616,7 @@ function optimisticPlay(item) {
   isPlayingState = false;
   els.durTime.textContent = fmt(itemDur);
   optimisticThumbForId = item.id;
+  currentArtVideoId = item.id;
   optimisticThumbUrl = item.thumbnail ? hiResThumb(item.thumbnail) : '';
   if (item.thumbnail) {
     els.miniArt.src = item.thumbnail;
@@ -1360,6 +1396,15 @@ function renderSettingsPage() {
   slider(audio, 'ビジュアライザーの強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; save({ vizIntensity: v }); applyVizIntensity(v); });
   slider(audio, 'ビジュアライザーのバー太さ', 0.3, 0.95, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
   slider(audio, 'ビジュアライザーのバー高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
+  const countRow = row(audio, 'ビジュアライザーのバンド数');
+  for (const n of [64, 32, 16]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + ((st.vizBarCount || 64) === n ? ' active' : '');
+    b.textContent = `${n}本`;
+    b.addEventListener('click', () => { st.vizBarCount = n; save({ vizBarCount: n }); applyVizBars(st.vizBarWidth, st.vizBarHeight, n); renderSettingsPage(); });
+    countRow.appendChild(b);
+  }
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; save({ skipSilence: v }); });
   slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; save({ fadeInSec: v }); });
   const outRow = row(audio, '出力デバイス');
@@ -2297,14 +2342,15 @@ window.lunar.onState((s) => {
   const art = staleForPending ? lastStateArtwork : (s.artwork || '');
   if (art && art !== lastStateArtwork) {
     lastStateArtwork = art;
-    els.miniArt.src = art;
+    currentArtVideoId = s.videoId || '';
+    if (!rejectedArtUrls.has(art)) els.miniArt.src = art;
     // For video tracks, keep showing the full-frame item thumbnail:
     // the MediaSession artwork is a center-cropped version, which made
     // the picture appear to zoom in when it replaced the preview.
     const displayArt = (currentTrackKind === 'video' && optimisticThumbUrl && optimisticThumbForId === s.videoId)
       ? optimisticThumbUrl
       : hiResThumb(art);
-    if (displayArt !== currentArtwork) {
+    if (displayArt !== currentArtwork && !rejectedArtUrls.has(displayArt)) {
       const alreadyShowing = els.art.src === displayArt;
       currentArtwork = displayArt;
       document.body.classList.add('has-art');
@@ -2377,7 +2423,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -2759,7 +2805,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
