@@ -629,6 +629,11 @@ body:not(.has-art) #miniArt { visibility: hidden; }
 /* ---------- root-page hero (home/library/history have no Back/thumb) ---------- */
 .page-hero.root-hero { margin-bottom: 6px; }
 .page-hero.root-hero img, .page-hero.root-hero #pageSubtitle { display: none; }
+.page-description {
+  margin: 6px 0 0; color: var(--sub); font-size: 13px; line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-line; max-width: 640px;
+}
 
 /* ---------- side panel (queue / lyrics) ---------- */
 #mainCol { position: relative; }

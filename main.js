@@ -1448,10 +1448,15 @@ function parsePlaylistPanel(panel) {
   })).filter((i) => i.id && i.title);
 }
 function headerInfo(header) {
-  if (!header) return { title: '', subtitle: '', thumbnail: '' };
+  if (!header) return { title: '', subtitle: '', thumbnail: '', description: '' };
   const artists = (header.artists || []).map((a) => a.name).filter((n) => n && n !== 'null').join(', ');
-  const subtitle = [artists, searchTextOf(header.subtitle), searchTextOf(header.description)].filter(Boolean).join(' • ');
-  return { title: searchTextOf(header.title), subtitle, thumbnail: thumbUrlOf(header) };
+  let description = '';
+  if (header.description) {
+    description = searchTextOf(header.description);
+    if (!description && header.description.description) description = searchTextOf(header.description.description);
+  }
+  const subtitle = [artists, searchTextOf(header.subtitle)].filter(Boolean).join(' • ');
+  return { title: searchTextOf(header.title), subtitle, thumbnail: thumbUrlOf(header), description };
 }
 function trackTotal(tracks) {
   let sec = 0;
@@ -1877,6 +1882,21 @@ ipcMain.handle('playlist:rename', async (_e, playlistId, name) => {
       await auth.actions.execute('browse/edit_playlist', {
         playlistId: barePlaylistId(playlistId),
         actions: [{ action: 'ACTION_SET_PLAYLIST_NAME', playlistName: title }]
+      });
+      invalidatePlaylistCaches(playlistId);
+      return { ok: true };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:set-description', async (_e, playlistId, description) => {
+  try {
+    if (!playlistId) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist(async (auth) => {
+      await auth.actions.execute('browse/edit_playlist', {
+        playlistId: barePlaylistId(playlistId),
+        actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: String(description || '') }]
       });
       invalidatePlaylistCaches(playlistId);
       return { ok: true };

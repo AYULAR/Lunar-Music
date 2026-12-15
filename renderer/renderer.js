@@ -16,7 +16,7 @@ const els = {
   searchStatus: $('searchStatus'), searchTitle: $('searchTitle'),
   filterChips: $('filterChips'),
   pageView: $('pageView'), pageBack: $('pageBack'), pageStatus: $('pageStatus'),
-  pageThumb: $('pageThumb'), pageTitle: $('pageTitle'), pageSubtitle: $('pageSubtitle'),
+  pageThumb: $('pageThumb'), pageTitle: $('pageTitle'), pageSubtitle: $('pageSubtitle'), pageDescription: $('pageDescription'),
   pagePlayAll: $('pagePlayAll'), pageShuffle: $('pageShuffle'), pageSections: $('pageSections'),
   pageHero: $('pageHero'), libraryChips: $('libraryChips'),
   homeExtras: $('homeExtras'), quickPicks: $('quickPicks'),
@@ -508,6 +508,7 @@ let myPlaylistIds = new Set();
 // Playlists created this session may take a while to show up in the server
 // library listing; keep them locally so they appear in the UI immediately.
 let localPlaylists = [];
+let currentPageDescription = '';
 function barePlId(id) {
   const s = String(id || '');
   return s.startsWith('VLPL') ? s.slice(2) : s;
@@ -552,6 +553,9 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
   titleInp.type = 'text';
   titleInp.placeholder = 'プレイリスト名';
   fieldRow(body, '名前', titleInp);
+  const descInp = document.createElement('textarea');
+  descInp.placeholder = '説明（任意・プレイリストページに表示されます）';
+  fieldRow(body, '説明', descInp);
   const privSel = document.createElement('select');
   for (const [v, l] of [['PRIVATE', '非公開'], ['UNLISTED', '限定公開'], ['PUBLIC', '公開']]) {
     const o = document.createElement('option');
@@ -569,7 +573,7 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
     createBtn.disabled = true;
     status.textContent = '作成中…';
     status.className = 'modal-status';
-    const res = await window.lunar.createPlaylist({ title, privacy: privSel.value, videoIds: prefillVideoId ? [prefillVideoId] : [] }).catch((err) => ({ ok: false, error: err.message }));
+    const res = await window.lunar.createPlaylist({ title, description: descInp.value.trim(), privacy: privSel.value, videoIds: prefillVideoId ? [prefillVideoId] : [] }).catch((err) => ({ ok: false, error: err.message }));
     if (!res || !res.ok) {
       createBtn.disabled = false;
       status.textContent = `作成できませんでした: ${(res && res.error) || ''}`;
@@ -639,26 +643,46 @@ function openPlaylistManageModal() {
   nameInp.type = 'text';
   nameInp.value = els.pageTitle.textContent || '';
   fieldRow(body, '名前', nameInp);
+  const descInp = document.createElement('textarea');
+  descInp.placeholder = '説明（任意・プレイリストページに表示されます）';
+  descInp.value = currentPageDescription || '';
+  fieldRow(body, '説明', descInp);
   const status = modalStatus(body, '');
   const actions = actionRow(body);
   modalButton(actions, '閉じる', '', () => closeModal());
-  const renameBtn = modalButton(actions, '名前を保存', 'primary', async () => {
+  const saveBtn = modalButton(actions, '保存', 'primary', async () => {
     const name = nameInp.value.trim();
-    if (!name || name === els.pageTitle.textContent) return;
-    renameBtn.disabled = true;
-    const res = await window.lunar.renamePlaylist(currentNav.id, name).catch((err) => ({ ok: false, error: err.message }));
-    renameBtn.disabled = false;
+    const desc = descInp.value.trim();
+    const nameChanged = !!name && name !== els.pageTitle.textContent;
+    const descChanged = desc !== (currentPageDescription || '');
+    if (!nameChanged && !descChanged) { closeModal(); return; }
+    saveBtn.disabled = true;
+    let res = { ok: true };
+    if (nameChanged) {
+      res = await window.lunar.renamePlaylist(currentNav.id, name).catch((err) => ({ ok: false, error: err.message }));
+    }
+    if (res && res.ok && descChanged) {
+      res = await window.lunar.setPlaylistDescription(currentNav.id, desc).catch((err) => ({ ok: false, error: err.message }));
+    }
+    saveBtn.disabled = false;
     if (res && res.ok) {
-      els.pageTitle.textContent = name;
-      currentNav = { ...currentNav, title: name };
-      for (const lp of localPlaylists) {
-        if (barePlId(lp.id) === barePlId(currentNav.id)) lp.title = name;
+      if (nameChanged) {
+        els.pageTitle.textContent = name;
+        currentNav = { ...currentNav, title: name };
+        for (const lp of localPlaylists) {
+          if (barePlId(lp.id) === barePlId(currentNav.id)) lp.title = name;
+        }
+      }
+      if (descChanged) {
+        currentPageDescription = desc;
+        els.pageDescription.textContent = desc;
+        els.pageDescription.hidden = !desc;
       }
       closeModal();
-      showToast({ title: '名前を変更しました', artist: name, artwork: '' });
+      showToast({ title: '保存しました', artist: name || els.pageTitle.textContent, artwork: '' });
       refreshPlaylistsUI();
     } else {
-      status.textContent = `変更できませんでした: ${(res && res.error) || ''}`;
+      status.textContent = `保存できませんでした: ${(res && res.error) || ''}`;
       status.className = 'modal-status error';
     }
   });
@@ -1184,6 +1208,9 @@ function renderPage(page) {
   els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'settings'].includes(page.kind));
   els.pageTitle.textContent = page.kind === 'home' ? greeting() : (page.title || '');
   els.pageSubtitle.textContent = page.kind === 'home' ? 'あなたへのおすすめ' : (page.subtitle || '');
+  currentPageDescription = page.description || '';
+  els.pageDescription.textContent = currentPageDescription;
+  els.pageDescription.hidden = !currentPageDescription;
   if (page.thumbnail) {
     els.pageThumb.src = page.thumbnail;
     els.pageThumb.style.display = '';
@@ -1298,6 +1325,8 @@ async function openPage(title, factory, opts = {}) {
   els.pageBack.style.visibility = isRoot ? 'hidden' : 'visible';
   els.pageTitle.textContent = title;
   els.pageSubtitle.textContent = '';
+  els.pageDescription.hidden = true;
+  els.pageDescription.textContent = '';
   els.pageThumb.style.display = 'none';
   els.pagePlayAll.hidden = true;
   els.pageShuffle.hidden = true;
