@@ -247,7 +247,7 @@ body:not(.has-art) #art { visibility: hidden; }
 }
 body.playing .now-label .dot { background: var(--accent); box-shadow: 0 0 12px rgba(var(--accent-rgb), .9); }
 h1 {
-  margin: 16px 0 8px;
+  margin: 10px 0 8px;
   font-family: var(--font-sans);
   font-weight: 700; font-size: clamp(30px, 4.4vw, 50px); line-height: 1.2;
   letter-spacing: .01em;
@@ -258,7 +258,7 @@ h1 {
 
 .seek-row {
   display: flex; align-items: center; gap: 14px;
-  margin: clamp(20px, 3.5vh, 36px) 0 20px;
+  margin: clamp(20px, 2.6vh, 26px) 0 0;
   font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums;
 }
 .seek-row input { flex: 1; }
@@ -285,7 +285,7 @@ input[type="range"] { background: transparent; cursor: pointer; }
 #seek::-moz-range-progress { height: 3px; border-radius: 999px; background: var(--accent); }
 #seek::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }
 
-.controls { align-self: flex-start; display: flex; align-items: center; gap: 10px; }
+.controls { align-self: flex-start; display: flex; align-items: center; gap: 10px; margin-top: 24px; }
 .glass-pill { padding: 0; }
 .ghost-btn, .play-btn {
   border: 0; display: grid; place-items: center; border-radius: 50%;
@@ -363,8 +363,7 @@ body.playing .play-btn .icon-play { display: none; }
 .search-row .r-duration { color: var(--sub); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
 @keyframes rowIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-.view-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-#playerDownloadBtn { margin-left: auto; }
+.view-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 .ghost-btn.active { color: var(--accent); background: rgba(var(--accent-rgb), .18); border-color: rgba(var(--accent-rgb), .45); }
 .filter-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .chip {
