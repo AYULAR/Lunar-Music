@@ -603,7 +603,7 @@ function syncTheaterBtn() {
   const on = document.body.classList.contains('theater');
   if (els.theaterBtn) {
     els.theaterBtn.classList.toggle('active', on);
-    els.theaterBtn.title = on ? 'シアターモードを終了 (F)' : 'シアターモード (F)';
+    els.theaterBtn.title = on ? 'シアターモードを終了 (T)' : 'シアターモード (T)';
   }
 }
 function toggleTheater(force) {
@@ -630,6 +630,10 @@ function closeExpanded() {
     syncTheaterBtn();
     if (expandedMedia === 'video') setVideoMode(false);
   }, dur);
+}
+function toggleExpanded() {
+  if (document.body.classList.contains('expanded')) closeExpanded();
+  else openExpanded();
 }
 function setView(name) {
   if (name === 'player') { openExpanded(); return; }
@@ -1237,8 +1241,8 @@ function openShortcutsModal() {
     ['ミュート切替', '<kbd>M</kbd>'],
     ['次の曲／前の曲', '<kbd>N</kbd><kbd>P</kbd>'],
     ['キューを開く', '<kbd>Q</kbd>'],
-    ['シアターモード切替', '<kbd>F</kbd>'],
-    ['全画面表示切替', '<kbd>T</kbd>'],
+    ['シアターモード切替', '<kbd>T</kbd>'],
+    ['拡大プレイヤー切替', '<kbd>F</kbd>'],
     ['検索にフォーカス', '<kbd>/</kbd><kbd>Ctrl/⌘ K</kbd>'],
     ['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>'],
     ['マウスサイドボタン', '戻る／進む'],
@@ -3144,8 +3148,8 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'n') playNextAction();
   else if (k === 'p') prevAction();
   else if (k === 'q') openQueuePanel();
-  else if (k === 'f') toggleTheater();
-  else if (k === 't') window.lunar.toggleFullscreen();
+  else if (k === 'f') toggleExpanded();
+  else if (k === 't') toggleTheater();
   else if (e.key === '?') openShortcutsModal();
   else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
 });

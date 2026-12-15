@@ -3242,12 +3242,6 @@ ipcMain.on('win:toggle-maximize', () => {
   if (!win) return;
   win.isMaximized() ? win.unmaximize() : win.maximize();
 });
-ipcMain.on('win:toggle-fullscreen', () => {
-  if (!win) return;
-  const next = !win.isFullScreen();
-  win.setFullScreen(next);
-  console.log('[lunar] fullscreen:', next);
-});
 ipcMain.on('win:close', () => win && win.close());
 
 if (process.env.AURA_TEST_SEARCH) {
