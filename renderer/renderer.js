@@ -135,6 +135,15 @@ function applyTheme(mode) {
 themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
+function setRepeatMode(btn, label) {
+  if (!btn) return;
+  const text = label || '';
+  const mode = /one|1\s*曲|この曲/i.test(text) ? 'one' : (/all|すべて|全曲/i.test(text) ? 'all' : 'off');
+  btn.classList.toggle('active', mode !== 'off');
+  btn.classList.toggle('rep-one', mode === 'one');
+  btn.classList.toggle('rep-all', mode === 'all');
+  btn.title = mode === 'one' ? '1曲リピート' : mode === 'all' ? 'すべてリピート' : 'リピート';
+}
 function applyLyricsSize(px) {
   const v = Math.max(12, Math.min(22, Number(px) || 15));
   document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
@@ -1023,7 +1032,14 @@ function renderSettingsPage() {
   let saveTimer = null;
   const save = (patch) => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => { currentSettings = await window.lunar.setSettings(patch); if (patch && patch.theme) applyTheme(patch.theme); }, 200);
+    saveTimer = setTimeout(async () => {
+      const next = await window.lunar.setSettings(patch);
+      // Keep object identity: settings controls close over `currentSettings`;
+      // replacing it would detach their captured references after first save.
+      if (next && currentSettings && typeof currentSettings === 'object') Object.assign(currentSettings, next);
+      else currentSettings = next;
+      if (patch && patch.theme) applyTheme(patch.theme);
+    }, 200);
   };
   const group = (title) => {
     const g = document.createElement('div');
@@ -1079,8 +1095,9 @@ function renderSettingsPage() {
     b.className = 'chip';
     b.textContent = label;
     b.addEventListener('click', () => {
-      st.eqGains = [...gains];
-      st.eqEnabled = true;
+      const tgt = currentSettings || st;
+      tgt.eqGains = [...gains];
+      tgt.eqEnabled = true;
       save({ eqGains: [...gains], eqEnabled: true });
       renderSettingsPage();
     });
@@ -2047,9 +2064,9 @@ window.lunar.onState((s) => {
   document.body.classList.toggle('playing', playingForUi);
   els.status.textContent = s.isAd ? '広告を再生中' : (playing ? '再生中' : (pendingOptimisticId && s.videoId === pendingOptimisticId ? '読み込み中' : '一時停止中'));
   els.shuffleBtn.classList.toggle('active', !!s.shuffleActive);
-  els.repeatBtn.classList.toggle('active', !!s.repeatLabel && !/off|オフ/i.test(s.repeatLabel));
+  setRepeatMode(els.repeatBtn, s.repeatLabel);
   els.barShuffle.classList.toggle('active', !!s.shuffleActive);
-  els.barRepeat.classList.toggle('active', !!s.repeatLabel && !/off|オフ/i.test(s.repeatLabel));
+  setRepeatMode(els.barRepeat, s.repeatLabel);
   els.likeBtn.classList.toggle('active', !!s.liked);
   els.barLike.classList.toggle('active', !!s.liked);
 

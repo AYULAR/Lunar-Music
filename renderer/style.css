@@ -238,6 +238,14 @@ input[type="range"] { background: transparent; cursor: pointer; }
 .ghost-btn:hover { background: rgba(255,255,255,.12); transform: translateY(-1px); }
 .ghost-btn:active { transform: scale(.94); }
 .ghost-btn svg { width: 21px; height: 21px; fill: currentColor; }
+.ghost-btn.rep-one { position: relative; }
+.ghost-btn.rep-one::after {
+  content: "1"; position: absolute; top: 3px; right: 3px;
+  min-width: 12px; height: 12px; padding: 0 2px; border-radius: 999px;
+  background: rgb(var(--accent-rgb)); color: #14101d;
+  font-size: 9px; font-weight: 800; line-height: 12px; text-align: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.35); pointer-events: none;
+}
 .play-btn {
   width: 58px; height: 58px; color: #16121f;
   background: linear-gradient(150deg, #ffffff, rgba(var(--accent-rgb), .92) 130%);

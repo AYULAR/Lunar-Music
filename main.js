@@ -177,8 +177,11 @@ function guestGetQueue() {
 function guestInstallStatsGuard() {
   if (window.__lunarStatsGuard) return true;
   window.__lunarStatsGuard = true;
+  // Default-deny: block unless recording was explicitly enabled for this
+  // document (main re-enables via guestSetRecordHistory after load; our own
+  // explicit ping in the main process covers registration meanwhile).
   var blocked = function (u) {
-    return window.__lunarRecordHistory === false && String(u || '').indexOf('/api/stats/') !== -1;
+    return window.__lunarRecordHistory !== true && String(u || '').indexOf('/api/stats/') !== -1;
   };
   var of = window.fetch;
   if (of) {
@@ -204,6 +207,18 @@ function guestInstallStatsGuard() {
       if (blocked(u)) return true;
       return ob(u, d);
     };
+  }
+  var imgDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  if (imgDesc && imgDesc.set && imgDesc.get) {
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true,
+      enumerable: imgDesc.enumerable,
+      get: imgDesc.get,
+      set: function (v) {
+        if (blocked(v)) return;
+        return imgDesc.set.call(this, v);
+      }
+    });
   }
   return true;
 }
@@ -645,6 +660,10 @@ function createWindow() {
       shell.openExternal(url).catch(() => {});
     }
     return { action: 'deny' };
+  });
+  guest.webContents.on('dom-ready', () => {
+    runInGuest(guest, guestInstallStatsGuard);
+    runInGuest(guest, guestSetRecordHistory, loadSettings().recordYtmHistory !== false);
   });
   guest.webContents.on('did-finish-load', () => {
     console.log('[lunar] guest loaded:', guest.webContents.getURL());
