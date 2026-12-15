@@ -200,6 +200,9 @@ function applyVisualizer(on) {
 function applyUnofficialNote(on) {
   document.body.classList.toggle('hide-unofficial', !on);
 }
+function applyAmbientClock(on) {
+  document.body.classList.toggle('hide-clock', !on);
+}
 function applyVizIntensity(v) {
   const n = Number(v);
   document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
@@ -1884,6 +1887,7 @@ function renderSettingsPage() {
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
   toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; save({ showUnofficialNote: v }); applyUnofficialNote(v); });
+  toggle(general, '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; save({ showAmbientClock: v }); applyAmbientClock(v); });
   toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; save({ apiEnabled: v }); });
   const apiPortRow = row(general, 'APIポート');
   const apiPortSel = document.createElement('select');
@@ -3092,7 +3096,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -3479,7 +3483,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());

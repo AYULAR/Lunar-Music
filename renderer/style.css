@@ -173,6 +173,7 @@ body.closing.expanded.viz-on #vizCanvas { opacity: 0; transition: opacity .16s e
   pointer-events: none; opacity: 0; transition: opacity .8s ease;
 }
 body.expanded #ambientClock { opacity: .85; }
+body.hide-clock #ambientClock { display: none; }
 #ambientTime {
   display: block; font-size: 30px; font-weight: 200; letter-spacing: .08em;
   color: var(--text); font-variant-numeric: tabular-nums;
