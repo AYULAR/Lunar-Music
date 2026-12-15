@@ -1640,9 +1640,9 @@ function renderSettingsPage() {
   toggle(viz, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
   const vizPresetRow = row(viz, 'プリセット');
   const VIZ_PRESETS = {
-    calm: { label: '落ち着いた', vizSensitivity: 0.85, vizResponse: 25, vizContrast: 1.05, vizCeiling: 0.85 },
+    calm: { label: '控えめ', vizSensitivity: 0.85, vizResponse: 25, vizContrast: 1.05, vizCeiling: 0.85 },
     standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0 },
-    aggressive: { label: '激しい (cava)', vizSensitivity: 2.2, vizResponse: 92, vizContrast: 1.05, vizCeiling: 1.35 }
+    aggressive: { label: '激しい', vizSensitivity: 2.2, vizResponse: 92, vizContrast: 1.05, vizCeiling: 1.35 }
   };
   for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
     const b = document.createElement('button');
