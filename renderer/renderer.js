@@ -135,6 +135,13 @@ function applyTheme(mode) {
 themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
+// Reduced motion is an app setting (default on), independent of the OS.
+let reduceMotionSetting = true;
+function applyReduceMotion(on) {
+  reduceMotionSetting = !!on;
+  document.body.classList.toggle('reduced-motion', reduceMotionSetting);
+  if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
+}
 function setRepeatMode(btn, label) {
   if (!btn) return;
   const text = label || '';
@@ -202,7 +209,7 @@ function openExpanded() {
 function closeExpanded() {
   if (!document.body.classList.contains('expanded') || document.body.classList.contains('closing')) return;
   document.body.classList.add('closing');
-  const dur = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
+  const dur = reduceMotionSetting ? 0 : 190;
   expandedCloseTimer = setTimeout(() => {
     expandedCloseTimer = null;
     document.body.classList.remove('expanded', 'closing');
@@ -1167,6 +1174,7 @@ function renderSettingsPage() {
     });
     themeRow.appendChild(b);
   }
+  toggle(general, '視差を減らす', st.reduceMotion !== false, (v) => { st.reduceMotion = v; save({ reduceMotion: v }); applyReduceMotion(v); });
   const speedRow = row(general, '再生速度（既定）');
   for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
     const b = document.createElement('button');
@@ -2118,6 +2126,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.accentColor) applyManualAccent(st.accentColor);
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
+  if (st) applyReduceMotion(st.reduceMotion !== false);
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -2419,6 +2428,7 @@ else if (startView === 'queue') {
     if (st && st.accentColor) applyManualAccent(st.accentColor);
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
+    if (st) applyReduceMotion(st.reduceMotion !== false);
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }
@@ -2477,13 +2487,13 @@ function hideSplash() {
   setTimeout(() => { splashEl.remove(); }, 750);
 }
 if (splashEl) {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    hideSplash();
-  } else {
-    setTimeout(hideSplash, 1450);
-    splashEl.addEventListener('click', hideSplash);
-    window.addEventListener('keydown', hideSplash, { once: true });
-  }
+  setTimeout(hideSplash, 1450);
+  splashEl.addEventListener('click', hideSplash);
+  window.addEventListener('keydown', hideSplash, { once: true });
+  // App setting (default on) replaces the OS media query for motion.
+  window.lunar.getSettings().then((st) => {
+    if (st && st.reduceMotion !== false) hideSplash();
+  }).catch(() => {});
 }
 
 /* Small handle for automated UI simulation/verification. */
