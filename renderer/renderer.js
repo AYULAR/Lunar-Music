@@ -149,6 +149,9 @@ let vizTarget = { bass: 0, level: 0 };
 let vizBarWidthRatio = 0.66;
 let vizBarMaxH = 0.26;
 let vizBarCount = 64;
+let vizSensitivity = 1.35;
+let vizResponse = 65;
+let vizContrast = 1.2;
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -203,6 +206,13 @@ function applyVizBars(w, h, count) {
   if (Number.isFinite(hn)) vizBarMaxH = Math.max(0.05, Math.min(0.6, hn));
   if (Number.isFinite(cn) && [16, 32, 64].includes(cn)) vizBarCount = cn;
 }
+function applyVizParams(st) {
+  if (!st) return;
+  const s = Number(st.vizSensitivity), r = Number(st.vizResponse), c = Number(st.vizContrast);
+  if (Number.isFinite(s)) vizSensitivity = Math.max(0.3, Math.min(3, s));
+  if (Number.isFinite(r)) vizResponse = Math.max(0, Math.min(100, r));
+  if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
+}
 const VIZ_BANDS = 48;
 function vizResample(src) {
   const out = new Float32Array(VIZ_BANDS);
@@ -249,6 +259,9 @@ function drawVizCanvas(dtMs) {
   if (!vizCtx || !vizCanvasW) return;
   const dt = dtMs || 16;
   const now = performance.now();
+  const resp = vizResponse / 100;
+  const attackTau = 90 - 72 * resp;
+  const releaseTau = 320 - 250 * resp;
   // Interpolate between the two newest samples (played back over the
   // following interval), then chase with dt-corrected attack/release
   // smoothing — motion glides at display rate instead of stepping at
@@ -261,21 +274,18 @@ function drawVizCanvas(dtMs) {
     for (let i = 0; i < VIZ_BANDS; i++) {
       const tv = s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t;
       const cur = vizBandCurrent[i];
-      const tau = tv > cur ? 50 : 170;
+      const tau = tv > cur ? attackTau : releaseTau;
       vizBandCurrent[i] = cur + (tv - cur) * (1 - Math.exp(-dt / tau));
     }
   }
-  // Spatial smoothing (two [1 2 1] passes) so neighbouring bands blend
-  // into one continuous surface instead of a fence of columns.
-  for (let pass = 0; pass < 2; pass++) {
-    const srcArr = pass === 0 ? vizBandCurrent : vizSmoothTmp;
-    const dstArr = pass === 0 ? vizSmoothTmp : vizSmooth;
-    for (let i = 0; i < VIZ_BANDS; i++) {
-      const a = srcArr[Math.max(0, i - 1)];
-      const b = srcArr[i];
-      const c = srcArr[Math.min(VIZ_BANDS - 1, i + 1)];
-      dstArr[i] = (a + 2 * b + c) / 4;
-    }
+  // One light spatial pass (amount shrinks as response rises, so the
+  // aggressive end keeps cava-like peaky bars instead of mush).
+  const smoothAmt = 0.65 - 0.5 * resp;
+  for (let i = 0; i < VIZ_BANDS; i++) {
+    const a = vizBandCurrent[Math.max(0, i - 1)];
+    const b = vizBandCurrent[i];
+    const c = vizBandCurrent[Math.min(VIZ_BANDS - 1, i + 1)];
+    vizSmooth[i] = b * (1 - smoothAmt) + ((a + 2 * b + c) / 4) * smoothAmt;
   }
   vizGhosts.push(Float32Array.from(vizSmooth));
   if (vizGhosts.length > 12) vizGhosts.shift();
@@ -312,9 +322,11 @@ function drawVizCanvas(dtMs) {
     const loI = Math.floor(pos);
     const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
     const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    // Limit per-bar drops so the high end tapers in a slope instead of
+    // Sensitivity + contrast shaping; per-bar drop limit (relaxed as
+    // response rises) so the high end tapers in a slope instead of
     // falling off a cliff at the right edge.
-    const v = Math.max(Math.pow(Math.min(1, Math.max(0, bandV) + breathe * idle), 1.05), prevV * 0.72);
+    const shaped = Math.pow(Math.min(1, Math.max(0, bandV) * vizSensitivity + breathe * idle), vizContrast);
+    const v = Math.max(shaped, prevV * (0.88 - 0.3 * resp));
     prevV = v;
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
@@ -1491,11 +1503,37 @@ function renderSettingsPage() {
   });
   slider(audio, 'プリエンプ', -12, 12, 1, st.preampDb || 0, (v) => `${v} dB`, (v) => { st.preampDb = v; save({ preampDb: v }); });
   toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; save({ limiter: v }); });
-  toggle(audio, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
-  slider(audio, 'ビジュアライザーの強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; save({ vizIntensity: v }); applyVizIntensity(v); });
-  slider(audio, 'ビジュアライザーのバー太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
-  slider(audio, 'ビジュアライザーのバー高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
-  const countRow = row(audio, 'ビジュアライザーのバンド数');
+  const viz = group('ビジュアライザー');
+  toggle(viz, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
+  const vizPresetRow = row(viz, 'プリセット');
+  const VIZ_PRESETS = {
+    calm: { label: '落ち着いた', vizSensitivity: 1.0, vizResponse: 25, vizContrast: 1.05 },
+    standard: { label: '標準', vizSensitivity: 1.35, vizResponse: 65, vizContrast: 1.2 },
+    aggressive: { label: '激しい (cava)', vizSensitivity: 1.9, vizResponse: 92, vizContrast: 1.45 }
+  };
+  for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + ((st.vizPreset || 'standard') === key ? ' active' : '');
+    b.textContent = preset.label;
+    b.addEventListener('click', () => {
+      const { label, ...patch } = preset;
+      Object.assign(st, patch);
+      st.vizPreset = key;
+      save({ ...patch, vizPreset: key });
+      applyVizParams(st);
+      renderSettingsPage();
+    });
+    vizPresetRow.appendChild(b);
+  }
+  const vizManual = () => { st.vizPreset = 'custom'; };
+  slider(viz, '強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; vizManual(); save({ vizIntensity: v, vizPreset: 'custom' }); applyVizIntensity(v); });
+  slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.35, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.2, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
+  slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
+  const countRow = row(viz, 'バンド数');
   for (const n of [64, 32, 16]) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -2753,7 +2791,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyUnofficialNote(st.showUnofficialNote !== false); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -3136,7 +3174,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyUnofficialNote(st.showUnofficialNote !== false); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
