@@ -1668,45 +1668,78 @@ function updateLyricsActive(force) {
   }
 }
 let panelCustomItems = [];
-function renderCustomQueueSection(container) {
+function makeCurrentQueueRow(item) {
+  const row = document.createElement('div');
+  row.className = 'search-row current';
+  row.title = '再生中';
+  if (item.id) row.dataset.vid = item.id;
+  const wrap = document.createElement('span');
+  wrap.className = 'thumb-wrap' + (item.kind === 'video' ? ' video' : '');
+  if (item.thumbnail) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = item.thumbnail;
+    wrap.appendChild(img);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'r-meta';
+  const t = document.createElement('span');
+  t.className = 'r-title';
+  t.textContent = item.title || '';
+  const s = document.createElement('span');
+  s.className = 'r-sub';
+  s.textContent = item.subtitle || '';
+  meta.append(t, s);
+  row.append(wrap, meta);
+  return row;
+}
+// One unified queue list: current track first, then the effective next
+// tracks (our seeded queue when play-next/enqueue was used, otherwise the
+// guest's own queue remainder). Drag-reorder applies to the seeded list.
+function renderUnifiedQueue(container, currentItem, nextItems, customActive) {
   container.textContent = '';
-  if (!panelCustomItems.length) return;
   const head = document.createElement('div');
   head.className = 'section-head';
   const h = document.createElement('h3');
   h.className = 'section-title';
-  h.textContent = 'カスタムキュー';
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'suggest-clear';
-  clearBtn.textContent = 'すべて削除';
-  clearBtn.addEventListener('click', async () => {
-    panelCustomItems = await window.lunar.clearCustomQueue();
-    renderCustomQueueSection(container);
-  });
-  head.append(h, clearBtn);
+  h.textContent = 'キュー';
+  head.appendChild(h);
+  if (customActive) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'suggest-clear';
+    clearBtn.textContent = 'すべて削除';
+    clearBtn.addEventListener('click', async () => {
+      panelCustomItems = await window.lunar.clearCustomQueue();
+      renderQueuePanelContent();
+    });
+    head.appendChild(clearBtn);
+  }
   container.appendChild(head);
   const wrap = document.createElement('div');
   wrap.className = 'section-items';
-  panelCustomItems.forEach((item, i) => {
+  if (currentItem) wrap.appendChild(makeCurrentQueueRow(currentItem));
+  nextItems.forEach((item, i) => {
     const row = makeRow(item, i);
-    row.draggable = true;
-    row.dataset.cidx = String(i);
-    row.title = 'ドラッグで並べ替え';
-    row.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', String(i));
-      e.dataTransfer.effectAllowed = 'move';
-    });
-    row.addEventListener('dragover', (e) => e.preventDefault());
-    row.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      const from = Number(e.dataTransfer.getData('text/plain'));
-      if (Number.isNaN(from) || from === i) return;
-      const moved = panelCustomItems.splice(from, 1)[0];
-      panelCustomItems.splice(i, 0, moved);
-      panelCustomItems = await window.lunar.setCustomQueue(panelCustomItems);
-      renderCustomQueueSection(container);
-    });
+    if (customActive) {
+      row.draggable = true;
+      row.dataset.cidx = String(i);
+      row.title = 'ドラッグで並べ替え';
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', String(i));
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragover', (e) => e.preventDefault());
+      row.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const from = Number(e.dataTransfer.getData('text/plain'));
+        if (Number.isNaN(from) || from === i) return;
+        const moved = panelCustomItems.splice(from, 1)[0];
+        panelCustomItems.splice(i, 0, moved);
+        panelCustomItems = await window.lunar.setCustomQueue(panelCustomItems);
+        renderQueuePanelContent();
+      });
+    }
     wrap.appendChild(row);
   });
   container.appendChild(wrap);
@@ -1714,45 +1747,33 @@ function renderCustomQueueSection(container) {
 async function renderQueuePanelContent() {
   const seq = ++panelSeq;
   els.sidePanelBody.textContent = '';
-  const customBox = document.createElement('div');
-  els.sidePanelBody.appendChild(customBox);
   panelCustomItems = await window.lunar.getCustomQueue().catch(() => []);
   if (seq !== panelSeq || panelType !== 'queue') return;
-  renderCustomQueueSection(customBox);
-  const officialBox = document.createElement('div');
-  els.sidePanelBody.appendChild(officialBox);
-  if (!currentVideoId) return;
-  renderSkeletons(officialBox, 6);
+  const box = document.createElement('div');
+  els.sidePanelBody.appendChild(box);
+  if (!currentVideoId) {
+    renderUnifiedQueue(box, null, panelCustomItems, panelCustomItems.length > 0);
+    return;
+  }
+  renderSkeletons(box, 6);
   const res = await window.lunar.getQueue(currentVideoId);
   if (seq !== panelSeq || panelType !== 'queue') return;
   if (!res.ok) {
     els.sidePanelStatus.textContent = `読み込みに失敗しました: ${res.error}`;
-    officialBox.textContent = '';
+    box.textContent = '';
     return;
   }
-  // When our seeded queue (play-next insertion) already carries the guest
-  // queue remainder, don't show the same tracks again as the official list.
-  const customIds = new Set((panelCustomItems || []).map((i) => i.id));
-  const items = (res.page.sections || []).flatMap((s) => s.items || [])
-    .filter((i) => !customIds.has(i.id));
-  officialBox.textContent = '';
-  if (items.length) {
-    const h = document.createElement('h3');
-    h.className = 'section-title';
-    h.textContent = '次の曲';
-    const wrap = document.createElement('div');
-    wrap.className = 'section-items';
-    items.forEach((item, i) => wrap.appendChild(makeRow(item, i)));
-    officialBox.append(h, wrap);
-    const curRow = currentVideoId ? wrap.querySelector(`[data-vid="${CSS.escape(currentVideoId)}"]`) : null;
-    if (curRow) {
-      requestAnimationFrame(() => {
-        const bodyRect = els.sidePanelBody.getBoundingClientRect();
-        const rowRect = curRow.getBoundingClientRect();
-        els.sidePanelBody.scrollTop += rowRect.top - bodyRect.top - 90;
-      });
-    }
-  }
+  const official = (res.page.sections || []).flatMap((s) => s.items || []);
+  const curIdx = official.findIndex((i) => i.id === currentVideoId);
+  const currentItem = curIdx >= 0
+    ? official[curIdx]
+    : { kind: 'song', id: currentVideoId, title: currentTitleText, subtitle: currentArtistText, thumbnail: els.art ? els.art.src : '' };
+  const customActive = panelCustomItems.length > 0;
+  const nextItems = customActive
+    ? panelCustomItems
+    : official.filter((i) => i.id !== currentVideoId);
+  renderUnifiedQueue(box, currentItem, nextItems, customActive);
+  els.sidePanelBody.scrollTop = 0;
 }
 async function openQueuePanel() {
   if (panelType === 'queue') { closeSidePanel(); return; }
@@ -1763,7 +1784,7 @@ async function openQueuePanel() {
     if (panelCustomItems.length) {
       const box = document.createElement('div');
       els.sidePanelBody.appendChild(box);
-      renderCustomQueueSection(box);
+      renderUnifiedQueue(box, null, panelCustomItems, true);
     }
     return;
   }
