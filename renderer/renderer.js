@@ -835,6 +835,9 @@ let myPlaylistIds = new Set();
 // Playlists created this session may take a while to show up in the server
 // library listing; keep them locally so they appear in the UI immediately.
 let localPlaylists = [];
+// Last save/remove intent per playlist, kept on top of the server listing
+// while it lags behind a just-performed toggle.
+const libraryToggleOverrides = new Map();
 let currentPageDescription = '';
 function barePlId(id) {
   const s = String(id || '');
@@ -847,6 +850,11 @@ async function refreshMyPlaylists() {
     localPlaylists = localPlaylists.filter((lp) => !serverIds.has(barePlId(lp.id)));
     myPlaylists = [...res.items, ...localPlaylists];
     myPlaylistIds = new Set(myPlaylists.map((i) => barePlId(i.id)));
+    for (const [pid, isSaved] of libraryToggleOverrides) {
+      if (isSaved === myPlaylistIds.has(pid)) libraryToggleOverrides.delete(pid);
+      else if (isSaved) myPlaylistIds.add(pid);
+      else myPlaylistIds.delete(pid);
+    }
   }
   updateManageBtn();
   return myPlaylists;
@@ -878,6 +886,12 @@ async function togglePlaylistLibrary(playlistId, title, artwork) {
     ? window.lunar.removePlaylistFromLibrary(playlistId)
     : window.lunar.addPlaylistToLibrary(playlistId)).catch((err) => ({ ok: false, error: err.message }));
   if (res && res.ok) {
+    // Reflect immediately; the server library listing can lag a few
+    // seconds behind the toggle.
+    libraryToggleOverrides.set(barePlId(playlistId), !saved);
+    if (saved) myPlaylistIds.delete(barePlId(playlistId));
+    else myPlaylistIds.add(barePlId(playlistId));
+    updateManageBtn();
     showToast({ title: saved ? 'ライブラリから削除しました' : 'ライブラリに追加しました', artist: title || '', artwork: artwork || '' });
     refreshPlaylistsUI();
     return true;

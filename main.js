@@ -555,6 +555,7 @@ let guest = null;
 let mode = 'player'; // 'player' | 'browse'
 let lastState = null;
 let pendingPlayVideoId = null;
+let playlistToggleInFlight = false;
 let pendingSince = 0;
 let pendingRetried = false;
 let downloading = false;
@@ -678,7 +679,7 @@ function startPolling() {
             await runInGuest(guest, guestPlay);
           }
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && !state.paused) pendingPlayVideoId = null;
-          if (pendingPlayVideoId && state.videoId && state.videoId !== pendingPlayVideoId && !pendingRetried && Date.now() - pendingSince > 3500) {
+          if (pendingPlayVideoId && state.videoId && state.videoId !== pendingPlayVideoId && !pendingRetried && !playlistToggleInFlight && Date.now() - pendingSince > 3500) {
             pendingRetried = true;
             console.log('[lunar] retrying navigation to', pendingPlayVideoId);
             guest.webContents.loadURL(`https://music.youtube.com/watch?v=${pendingPlayVideoId}`)
@@ -2338,14 +2339,40 @@ function guestTogglePlaylistLibrary(arg) {
   var want = wantSaved ? 'ライブラリに保存' : 'ライブラリから削除';
   var alt = wantSaved ? 'ライブラリから削除' : 'ライブラリに保存';
   return new Promise(function (resolve) {
-    var tries = 0;
+    var startedAt = Date.now();
+    var settle = 0;
+    var clicks = 0;
+    var findBtn = function (label) {
+      return Array.from(document.querySelectorAll('button, [role=button]'))
+        .find(function (x) { return (x.getAttribute('aria-label') || '').includes(label); });
+    };
+    var verify = function () {
+      var nowAlt = findBtn(alt);
+      var nowWant = findBtn(want);
+      if (nowAlt && !nowWant) { resolve({ ok: true }); return; }
+      if (!nowAlt && !nowWant) { resolve({ ok: true }); return; }
+      if (Date.now() - startedAt > 25000) { resolve({ ok: false, error: '保存の確認ができませんでした' }); return; }
+      setTimeout(verify, 300);
+    };
     var tick = function () {
-      var bs = Array.from(document.querySelectorAll('button, [role=button]'));
-      var b = bs.find(function (x) { return (x.getAttribute('aria-label') || '').includes(want); });
-      if (b) { b.click(); resolve({ ok: true }); return; }
-      var other = bs.find(function (x) { return (x.getAttribute('aria-label') || '').includes(alt); });
-      if (other) { resolve({ ok: true, already: true }); return; }
-      if (++tries > 50) { resolve({ ok: false, error: '保存ボタンが見つかりませんでした' }); return; }
+      if (Date.now() - startedAt > 25000) { resolve({ ok: false, error: '保存ボタンが見つかりませんでした' }); return; }
+      var bWant = findBtn(want);
+      var bAlt = findBtn(alt);
+      if (!bWant && bAlt) { resolve({ ok: true, already: true }); return; }
+      if (bWant) {
+        // Let the button hydrate first; an early synthetic click on an
+        // unhydrated Polymer button is a silent no-op.
+        if (settle < 3) { settle++; setTimeout(tick, 350); return; }
+        bWant.click();
+        clicks++;
+        if (clicks >= 3) { setTimeout(verify, 400); return; }
+        setTimeout(function () {
+          var flipped = findBtn(alt) && !findBtn(want);
+          if (flipped) resolve({ ok: true });
+          else { settle = 0; setTimeout(tick, 250); }
+        }, 1600);
+        return;
+      }
       setTimeout(tick, 300);
     };
     tick();
@@ -2363,8 +2390,17 @@ async function playlistLibraryToggle(auth, playlistId, add) {
   const prevTime = lastState && lastState.currentTime ? lastState.currentTime : 0;
   const wasPlaying = !!(lastState && !lastState.paused && !lastState.isAd);
   let result = { ok: false, error: 'ライブラリへの追加に失敗しました' };
+  playlistToggleInFlight = true;
   try {
-    await guest.webContents.loadURL(`https://music.youtube.com/playlist?list=${bare}`);
+    const playlistUrl = `https://music.youtube.com/playlist?list=${bare}`;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { await guest.webContents.loadURL(playlistUrl); break; }
+      catch (err) {
+        if (guest.webContents.getURL().includes(bare)) break;
+        if (attempt === 2) throw err;
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    }
     await new Promise((r) => setTimeout(r, 600));
     result = (await runInGuest(guest, guestTogglePlaylistLibrary, { wantSaved: add })) || result;
   } catch (err) {
@@ -2378,6 +2414,7 @@ async function playlistLibraryToggle(auth, playlistId, add) {
         if (wasPlaying) await runInGuest(guest, guestPlay);
       } catch { /* best-effort restore */ }
     }
+    playlistToggleInFlight = false;
   }
   console.log(`[lunar] playlist library guest-toggle ${add ? 'add' : 'remove'} ${bare} -> ${result && result.ok ? 'ok' : (result && result.error) || 'failed'}`);
   if (result && result.ok) {
