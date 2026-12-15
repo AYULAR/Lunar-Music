@@ -146,6 +146,8 @@ function applyReduceMotion(on) {
 }
 let visualizerSetting = true;
 let vizTarget = { bass: 0, level: 0 };
+let vizBarWidthRatio = 0.66;
+let vizBarMaxH = 0.26;
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -190,6 +192,11 @@ function applyVisualizer(on) {
 function applyVizIntensity(v) {
   const n = Number(v);
   document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
+}
+function applyVizBars(w, h) {
+  const wn = Number(w), hn = Number(h);
+  if (Number.isFinite(wn)) vizBarWidthRatio = Math.max(0.1, Math.min(1, wn));
+  if (Number.isFinite(hn)) vizBarMaxH = Math.max(0.05, Math.min(0.6, hn));
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -280,11 +287,11 @@ function drawVizCanvas(dtMs) {
   // The shared pipeline (48 log bands, global-peak normalization,
   // sample interpolation + dt smoothing) keeps the spectral shape and
   // the motion smooth — none of the pegged, stepping "fence" look.
-  const maxH = vizCanvasH * 0.26;
+  const maxH = vizCanvasH * vizBarMaxH;
   const idle = 1 - vizCurrent.level;
   const bars = 64;
   const slot = availW / bars;
-  const bw = Math.max(2, slot * 0.52);
+  const bw = Math.max(2, slot * vizBarWidthRatio);
   const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
   const shade = (f) => partsRgb.map((c) => Math.max(0, Math.min(255, Math.round(c * f))));
   const tint = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
@@ -309,12 +316,15 @@ function drawVizCanvas(dtMs) {
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
     const y = vizCanvasH - h;
+    // Bars penetrate through the bottom edge: extending the rect below
+    // the canvas puts the rounded bottom corners off-screen, so only
+    // the rounded tops are visible.
     if (ctx.roundRect) {
       ctx.beginPath();
-      ctx.roundRect(x, y, bw, h, Math.min(bw / 2, 6 * dpr));
+      ctx.roundRect(x, y, bw, h + bw, Math.min(bw / 2, 6 * dpr));
       ctx.fill();
     } else {
-      ctx.fillRect(x, y, bw, h);
+      ctx.fillRect(x, y, bw, h + bw);
     }
     const py = vizCanvasH - vizPeaks[i] * maxH;
     ctx.fillStyle = capStyle;
@@ -1348,6 +1358,8 @@ function renderSettingsPage() {
   toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; save({ limiter: v }); });
   toggle(audio, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
   slider(audio, 'ビジュアライザーの強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; save({ vizIntensity: v }); applyVizIntensity(v); });
+  slider(audio, 'ビジュアライザーのバー太さ', 0.3, 0.95, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
+  slider(audio, 'ビジュアライザーのバー高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; save({ skipSilence: v }); });
   slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; save({ fadeInSec: v }); });
   const outRow = row(audio, '出力デバイス');
@@ -2365,7 +2377,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -2747,7 +2759,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
