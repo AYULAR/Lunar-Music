@@ -615,10 +615,18 @@ function toggleTheater(force) {
     // (expanded player, or the browse/search view underneath it).
     theaterCameFromExpanded = document.body.classList.contains('expanded');
     if (!theaterCameFromExpanded) openExpanded();
+    document.body.classList.toggle('theater', true);
+    syncTheaterBtn();
+    return;
   }
-  document.body.classList.toggle('theater', on);
+  if (wasOn && !theaterCameFromExpanded) {
+    // Keep the theater layout during the close fade so the expanded
+    // layout never flashes; closeExpanded removes both classes after.
+    closeExpanded();
+    return;
+  }
+  document.body.classList.toggle('theater', false);
   syncTheaterBtn();
-  if (!on && wasOn && !theaterCameFromExpanded) closeExpanded();
 }
 function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
