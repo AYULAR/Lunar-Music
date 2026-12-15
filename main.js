@@ -4,6 +4,25 @@ const fs = require('node:fs');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 
+// When launched from a desktop launcher the stdout pipe may close early;
+// writing to it then throws EPIPE as an uncaught exception. Swallow EPIPE
+// from console/stream writes so GUI launches never pop an error dialog.
+for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+  const orig = console[level] ? console[level].bind(console) : null;
+  if (orig) {
+    console[level] = (...args) => {
+      try { orig(...args); } catch (err) {
+        if (!err || err.code !== 'EPIPE') throw err;
+      }
+    };
+  }
+}
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (err) => {
+    if (!err || err.code !== 'EPIPE') throw err;
+  });
+}
+
 // Let the hidden page start playback after we navigate it programmatically.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Trim always-on Chromium subsystems we never use (cast discovery, translate).
