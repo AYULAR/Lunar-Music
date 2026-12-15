@@ -2384,15 +2384,23 @@ function applyMode(m) {
   els.playerView.style.visibility = m === 'browse' ? 'hidden' : 'visible';
 }
 
+function syncPanelBtnStates() {
+  els.queueBtn.classList.toggle('active', panelType === 'queue');
+  els.barQueue.classList.toggle('active', panelType === 'queue');
+  els.lyricsBtn.classList.toggle('active', panelType === 'lyrics');
+  els.barLyrics.classList.toggle('active', panelType === 'lyrics');
+}
 function closeSidePanel() {
   panelType = '';
   els.sidePanel.hidden = true;
+  syncPanelBtnStates();
 }
 function openSidePanelShell(type, title) {
   panelType = type;
   els.sidePanel.hidden = false;
   els.sidePanelTitle.textContent = title;
   els.sidePanelStatus.textContent = '';
+  syncPanelBtnStates();
 }
 function updateLyricsActive(force) {
   if (panelType !== 'lyrics' || !panelLyricsSynced || !panelLyricsSynced.length) return;

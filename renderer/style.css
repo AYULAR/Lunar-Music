@@ -301,10 +301,13 @@ input[type="range"] { background: transparent; cursor: pointer; }
 }
 .play-btn {
   width: 58px; height: 58px; color: #16121f;
-  background: linear-gradient(150deg, #ffffff, rgba(var(--accent-rgb), .92) 130%);
-  box-shadow: 0 10px 30px rgba(var(--accent-rgb), .45), inset 0 1px 0 rgba(255,255,255,.8);
+  background: rgb(var(--accent-rgb));
+  box-shadow: none;
 }
-.play-btn:hover { transform: translateY(-2px) scale(1.04); }
+.play-btn:hover { transform: scale(1.06); }
+#queueBtn.active, #lyricsBtn.active, #barQueue.active, #barLyrics.active {
+  background: rgba(var(--accent-rgb), .20); color: rgb(var(--accent-rgb));
+}
 .play-btn:active { transform: scale(.95); }
 .play-btn svg { width: 24px; height: 24px; fill: currentColor; }
 .play-btn .icon-pause { display: none; }
@@ -913,11 +916,6 @@ body:not(.browsing) #sidePanel { width: min(46%, 560px); }
 .page-hero-meta h2 { text-shadow: 0 4px 24px rgba(0,0,0,.45); }
 .card-item img { transition: box-shadow .3s ease; }
 .card-item:hover img { box-shadow: 0 18px 44px rgba(0,0,0,.55), 0 0 0 1px rgba(var(--accent-rgb), .35); }
-body.playing .play-btn { animation: playPulse 2.6s ease-in-out infinite; }
-@keyframes playPulse {
-  0%, 100% { box-shadow: 0 10px 30px rgba(var(--accent-rgb), .38), inset 0 1px 0 rgba(255,255,255,.8); }
-  50% { box-shadow: 0 10px 42px rgba(var(--accent-rgb), .68), inset 0 1px 0 rgba(255,255,255,.8); }
-}
 .art-frame { overflow: hidden; }
 .art-frame::after {
   content: ""; position: absolute; inset: 0; border-radius: 24px; pointer-events: none;
