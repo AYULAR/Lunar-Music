@@ -311,6 +311,16 @@ function optimisticPlay(item) {
   updateSeekFill(0);
   els.curTime.textContent = '0:00';
   els.miniSeekFill.style.width = '0%';
+  // Stop the progress interpolation from advancing along the OLD track
+  // while the new one loads: reset the timebase until fresh state arrives.
+  const durParts = String(item.duration || '').split(':').map(Number);
+  const itemDur = durParts.length && durParts.every((n) => isFinite(n)) ? durParts.reduce((a, b) => a * 60 + b, 0) : 0;
+  currentTimeSec = 0;
+  currentDurationSec = itemDur;
+  duration = itemDur;
+  lastStateAt = Date.now();
+  isPlayingState = false;
+  els.durTime.textContent = fmt(itemDur);
   optimisticThumbForId = item.id;
   optimisticThumbUrl = item.thumbnail
     ? (item.kind === 'video' ? item.thumbnail.replace(/\/(hqdefault|sddefault|maxresdefault)\.jpg/, '/mqdefault.jpg') : item.thumbnail)
@@ -2135,7 +2145,11 @@ function optimisticToggle() {
 }
 els.playBtn.addEventListener('click', () => optimisticToggle());
 els.miniPlay.addEventListener('click', (e) => { e.stopPropagation(); optimisticToggle(); });
-els.miniPrev.addEventListener('click', (e) => { e.stopPropagation(); window.lunar.prev(); });
+async function prevAction() {
+  const r = await window.lunar.prev().catch(() => null);
+  if (r && r.custom && r.item) optimisticPlay(r.item);
+}
+els.miniPrev.addEventListener('click', (e) => { e.stopPropagation(); prevAction(); });
 els.miniNext.addEventListener('click', (e) => { e.stopPropagation(); playNextAction(); });
 els.miniMain.addEventListener('click', () => {
   if (document.body.classList.contains('mini-mode')) { window.lunar.miniMode(); return; }
@@ -2194,7 +2208,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'l') window.lunar.seek(currentTimeSec + 5);
   else if (k === 'm') window.lunar.mute();
   else if (k === 'n') playNextAction();
-  else if (k === 'p') window.lunar.prev();
+  else if (k === 'p') prevAction();
   else if (k === 'q') openQueuePanel();
   else if (e.key === '?') openShortcutsModal();
   else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
@@ -2285,7 +2299,7 @@ els.searchNavBtn.addEventListener('click', () => {
   els.searchInput.focus();
 });
 $('nextBtn').addEventListener('click', () => playNextAction());
-$('prevBtn').addEventListener('click', () => window.lunar.prev());
+$('prevBtn').addEventListener('click', () => prevAction());
 els.shuffleBtn.addEventListener('click', () => window.lunar.shuffle());
 els.repeatBtn.addEventListener('click', () => window.lunar.repeat());
 els.volume.addEventListener('input', () => {

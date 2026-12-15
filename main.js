@@ -339,8 +339,8 @@ function guestSetVolume(vol) {
 }
 function guestClick(kind) {
   var selMap = {
-    next: '.next-button.ytmusic-player-bar, ytmusic-player-bar .next-button, [aria-label="Next"], [title="次へ"]',
-    prev: '.previous-button.ytmusic-player-bar, ytmusic-player-bar .previous-button, [aria-label="Previous"], [title="前へ"]',
+    next: '.next-button.ytmusic-player-bar, ytmusic-player-bar .next-button, [aria-label="Next"], [aria-label="次へ"], [title="次へ"]',
+    prev: '.previous-button.ytmusic-player-bar, ytmusic-player-bar .previous-button, [aria-label="Previous"], [aria-label="前へ"], [title="前へ"]',
     shuffle: '.shuffle-button, [aria-label*="Shuffle"], [aria-label*="シャッフル"]',
     repeat: '.repeat-button, [aria-label*="Repeat"], [aria-label*="リピート"]',
     like: 'ytmusic-like-button-renderer button, .like-button, [aria-label="Like"], [aria-label*="いいね"]'
@@ -696,6 +696,19 @@ function playerNext() {
   return runInGuest(guest, guestClick, 'next');
 }
 function playerPrev() {
+  // Standard transport behaviour: past the first few seconds, "previous"
+  // restarts the current track; near the start it goes to the prior track
+  // (seeded queue position when seeded, otherwise the guest's own prev).
+  const st = lastState;
+  if (st && st.videoId && (st.currentTime || 0) > 3) {
+    return Promise.resolve(playerSeek(0)).then((r) => pushStateNow().then(() => r));
+  }
+  if (queueIndex > 0) {
+    queueIndex--;
+    const item = queueList[queueIndex];
+    return requestPlayVideo(item.id, item.playlistId || '', item)
+      .then(() => ({ custom: true, item }));
+  }
   if (useMpv()) return mpvAdvance(-1).then((r) => r || { custom: false });
   return runInGuest(guest, guestClick, 'prev');
 }
