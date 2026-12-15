@@ -1,7 +1,5 @@
 # Lunar Music
 
-![Expanded player](docs/screenshot.jpg)
-
 Unofficial YouTube Music desktop client with a moonlit-glass UI.
 Playback and login happen on the real `music.youtube.com` page, loaded
 in a hidden Electron view; search, library, queue, lyrics and settings
