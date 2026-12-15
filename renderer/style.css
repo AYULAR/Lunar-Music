@@ -150,7 +150,7 @@ button { font: inherit; color: var(--text); cursor: pointer; }
   align-items: center; gap: clamp(24px, 4vw, 56px);
   padding: clamp(18px, 3.5vw, 44px) clamp(22px, 4.5vw, 60px);
 }
-.art-stage { position: relative; width: min(100%, 640px); justify-self: center; aspect-ratio: 1; }
+.art-stage { position: relative; width: min(100%, 640px); justify-self: center; aspect-ratio: var(--art-aspect, 1); }
 .art-glow {
   position: absolute; inset: 8% -4% -4% 8%;
   background: radial-gradient(closest-side, rgba(var(--accent-rgb), .55), transparent 72%);
@@ -998,7 +998,7 @@ body:not(.browsing) #sidePanel { width: min(46%, 560px); }
 body.expanded #playerView { grid-template-columns: minmax(280px, 42%) 1fr; align-items: center; }
 /* Frame size/aspect are decided at track selection and never change
    while loading: width is fixed, aspect follows the track kind only. */
-body.video-track .art-stage { aspect-ratio: 16 / 9; }
+body.video-track .art-stage { aspect-ratio: var(--art-aspect, 16 / 9); }
 
 /* Expanded player is an overlay: underlying view stays mounted. */
 body.expanded .art-stage { display: block; }

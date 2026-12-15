@@ -863,6 +863,7 @@ function optimisticPlay(item) {
   isPlayingState = false;
   els.durTime.textContent = fmt(itemDur);
   optimisticThumbForId = item.id;
+  els.artStage.style.removeProperty('--art-aspect');
   currentArtVideoId = item.id;
   optimisticThumbUrl = item.thumbnail ? hiResThumb(item.thumbnail) : '';
   if (item.thumbnail) {
@@ -3014,12 +3015,18 @@ window.lunar.onState((s) => {
     lastStateArtwork = art;
     currentArtVideoId = s.videoId || '';
     if (!rejectedArtUrls.has(art)) els.miniArt.src = art;
-    // For video tracks, keep showing the full-frame item thumbnail:
-    // the MediaSession artwork is a center-cropped version, which made
-    // the picture appear to zoom in when it replaced the preview.
-    const displayArt = (currentTrackKind === 'video' && optimisticThumbUrl && optimisticThumbForId === s.videoId)
+    // Keep the item's own full-frame thumbnail when we have one for
+    // this track: the MediaSession artwork is a cropped variant, which
+    // made the picture appear cropped when it replaced the preview at
+    // playback start (landscape thumbnails on song-kind items too).
+    // Without an optimistic thumbnail (auto-advance, restore, API),
+    // derive the plain full-frame sddefault for ytimg artwork instead
+    // of the cropped signed MediaSession variant.
+    const displayArt = (optimisticThumbUrl && optimisticThumbForId === s.videoId)
       ? optimisticThumbUrl
-      : hiResThumb(art);
+      : (/i\.ytimg\.com\/vi\//.test(art) && s.videoId)
+        ? `https://i.ytimg.com/vi/${s.videoId}/sddefault.jpg`
+        : hiResThumb(art);
     if (displayArt !== currentArtwork && !rejectedArtUrls.has(displayArt)) {
       const alreadyShowing = els.art.src === displayArt;
       currentArtwork = displayArt;
@@ -3161,6 +3168,9 @@ async function playNextAction() {
 els.art.addEventListener('load', () => {
   const img = els.art;
   if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    // Frame follows the actual image aspect so object-fit: cover
+    // never crops the thumbnail (4:3 thumbs included).
+    els.artStage.style.setProperty('--art-aspect', `${img.naturalWidth} / ${img.naturalHeight}`);
     document.body.classList.toggle('video-track', img.naturalWidth / img.naturalHeight > 1.2);
   }
 });
