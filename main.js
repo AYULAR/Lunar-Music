@@ -1416,6 +1416,14 @@ function maybeNotify(state) {
 }
 
 /* ---- Generic typed parsing for search / artist / album / playlist / home ---- */
+function thumbUrlOfLast(node) {
+  if (!node) return '';
+  const t = node.thumbnail;
+  if (!t) return '';
+  if (Array.isArray(t)) return (t[t.length - 1] && t[t.length - 1].url) || '';
+  if (Array.isArray(t.contents)) return (t.contents[t.contents.length - 1] && t.contents[t.contents.length - 1].url) || '';
+  return t.url || '';
+}
 function thumbUrlOf(node) {
   if (!node) return '';
   const t = node.thumbnail;
@@ -1708,7 +1716,7 @@ function headerInfo(header) {
     if (!description && header.description.description) description = searchTextOf(header.description.description);
   }
   const subtitle = [artists, searchTextOf(header.subtitle)].filter(Boolean).join(' • ');
-  return { title: searchTextOf(header.title), subtitle, thumbnail: thumbUrlOf(header), description };
+  return { title: searchTextOf(header.title), subtitle, thumbnail: thumbUrlOfLast(header), description };
 }
 function trackTotal(tracks) {
   let sec = 0;

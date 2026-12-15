@@ -323,6 +323,13 @@ function goPlayer() {
 }
 
 /* ---------------- rows & pages ---------------- */
+function hiResThumb(url, size = 1200) {
+  if (!url) return url;
+  if (/i\.ytimg\.com\//.test(url)) {
+    return url.replace(/\/(mqdefault|hqdefault|sddefault|default)\.jpg/, '/maxresdefault.jpg');
+  }
+  return url.replace(/=([sw])\d+(?:-h\d+)?/, (m, kind) => (kind === 's' ? `=s${size}` : `=w${size}-h${size}`));
+}
 function optimisticPlay(item) {
   if (!item || !item.id) return;
   pendingOptimisticId = item.id;
@@ -348,9 +355,7 @@ function optimisticPlay(item) {
   isPlayingState = false;
   els.durTime.textContent = fmt(itemDur);
   optimisticThumbForId = item.id;
-  optimisticThumbUrl = item.thumbnail
-    ? (item.kind === 'video' ? item.thumbnail.replace(/\/(hqdefault|sddefault|maxresdefault)\.jpg/, '/mqdefault.jpg') : item.thumbnail)
-    : '';
+  optimisticThumbUrl = item.thumbnail ? hiResThumb(item.thumbnail) : '';
   if (item.thumbnail) {
     els.miniArt.src = item.thumbnail;
     // Provisional artwork shows instantly in the expanded frame. For
@@ -1285,7 +1290,7 @@ function renderPage(page) {
   els.pageDescription.textContent = currentPageDescription;
   els.pageDescription.hidden = !currentPageDescription;
   if (page.thumbnail) {
-    els.pageThumb.src = page.thumbnail;
+    els.pageThumb.src = hiResThumb(page.thumbnail, 1600);
     els.pageThumb.style.display = '';
     els.pageThumb.style.borderRadius = page.kind === 'artist' ? '' : '16px';
   } else {
@@ -1469,7 +1474,7 @@ function renderTopCard(item) {
     const img = document.createElement('img');
     img.className = 'top-thumb' + (item.kind === 'artist' ? ' circle' : '');
     img.alt = '';
-    img.src = item.thumbnail;
+    img.src = hiResThumb(item.thumbnail, 480);
     thumbWrap.appendChild(img);
     if (playable) {
       const thumbPlay = document.createElement('button');
@@ -2053,7 +2058,7 @@ window.lunar.onState((s) => {
     // the picture appear to zoom in when it replaced the preview.
     const displayArt = (currentTrackKind === 'video' && optimisticThumbUrl && optimisticThumbForId === s.videoId)
       ? optimisticThumbUrl
-      : art;
+      : hiResThumb(art);
     if (displayArt !== currentArtwork) {
       const alreadyShowing = els.art.src === displayArt;
       currentArtwork = displayArt;
