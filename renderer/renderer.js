@@ -192,13 +192,22 @@ function setNav(name) {
     b.classList.toggle('active', b.dataset.nav === name);
   });
 }
+let expandedCloseTimer = null;
 function openExpanded() {
+  if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
+  document.body.classList.remove('closing');
   document.body.classList.add('expanded');
   if (currentTrackKind === 'video') setTimeout(() => setVideoMode(true), 60);
 }
 function closeExpanded() {
-  document.body.classList.remove('expanded');
-  if (expandedMedia === 'video') setVideoMode(false);
+  if (!document.body.classList.contains('expanded') || document.body.classList.contains('closing')) return;
+  document.body.classList.add('closing');
+  const dur = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
+  expandedCloseTimer = setTimeout(() => {
+    expandedCloseTimer = null;
+    document.body.classList.remove('expanded', 'closing');
+    if (expandedMedia === 'video') setVideoMode(false);
+  }, dur);
 }
 function setView(name) {
   if (name === 'player') { openExpanded(); return; }
@@ -301,7 +310,8 @@ function backView() {
   } else openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
 }
 function goPlayer() {
-  if (document.body.classList.contains('expanded')) closeExpanded();
+  if (document.body.classList.contains('closing')) openExpanded();
+  else if (document.body.classList.contains('expanded')) closeExpanded();
   else openExpanded();
 }
 

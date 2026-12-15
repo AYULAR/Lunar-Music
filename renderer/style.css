@@ -655,7 +655,7 @@ body:not(.has-art) #miniArt { visibility: hidden; }
   backdrop-filter: blur(26px) saturate(160%); -webkit-backdrop-filter: blur(26px) saturate(160%);
   animation: panelIn .32s var(--ease-out) both;
 }
-body:not(.browsing) #sidePanel { bottom: 0; }
+body:not(.browsing) #sidePanel, body.expanded #sidePanel { bottom: 0; }
 @keyframes panelIn { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 .side-panel-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -898,6 +898,11 @@ body.expanded .right-col { align-self: stretch; }
 body.expanded #playerDetails { display: flex !important; visibility: visible; justify-content: center; height: 100%; }
 body:not(.expanded) #playerDetails { display: none !important; }
 body.expanded #miniPlayer { display: none !important; }
+/* Exit animation mirrors the entry viewIn/artwork rise. */
+body.closing #playerDetails { animation: playerDetailsOut .3s var(--ease-out) both; }
+body.closing .art-stage { animation: playerArtOut .3s var(--ease-out) both; }
+@keyframes playerDetailsOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(12px); } }
+@keyframes playerArtOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px) scale(.985); } }
 
 /* Search top result: artwork left, text center, actions right. */
 .top-card {
