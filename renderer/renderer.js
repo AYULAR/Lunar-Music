@@ -20,7 +20,7 @@ const els = {
   pageThumb: $('pageThumb'), pageTitle: $('pageTitle'), pageSubtitle: $('pageSubtitle'), pageDescription: $('pageDescription'),
   pagePlayAll: $('pagePlayAll'), pageShuffle: $('pageShuffle'), pageSections: $('pageSections'),
   pageHero: $('pageHero'), libraryChips: $('libraryChips'),
-  homeExtras: $('homeExtras'), quickPicks: $('quickPicks'),
+  homeExtras: $('homeExtras'), quickPicks: $('quickPicks'), homeChips: $('homeChips'),
   sidePanel: $('sidePanel'), sidePanelTitle: $('sidePanelTitle'), sidePanelClose: $('sidePanelClose'),
   sidePanelStatus: $('sidePanelStatus'), sidePanelBody: $('sidePanelBody'),
   contextMenu: $('contextMenu'), searchSuggest: $('searchSuggest'), searchInput: $('searchInput'),
@@ -1268,7 +1268,7 @@ function sectionHead(title, scroller) {
 function renderSections(container, sections, opts = {}) {
   const numbered = !!opts.numbered;
   const cards = !!opts.cards;
-  container.textContent = '';
+  if (!opts.append) container.textContent = '';
   for (const sec of sections || []) {
     if (!sec.items || !sec.items.length) continue;
     const block = document.createElement('div');
@@ -1307,6 +1307,53 @@ function renderSections(container, sections, opts = {}) {
   }
 }
 
+/* Home infinite scroll: appends continuation sections as the sentinel
+   approaches the viewport (mirrors the official client's home feed). */
+let homeMoreObserver = null;
+let homeMoreLoading = false;
+let homeHasMore = false;
+let homeSeenSectionKeys = new Set();
+function homeSecKey(sec) {
+  const items = sec.items || [];
+  const first = items[0];
+  return `${sec.title || ''}|${first ? first.id : ''}|${items.length}`;
+}
+function stopHomeMore() {
+  if (homeMoreObserver) { homeMoreObserver.disconnect(); homeMoreObserver = null; }
+  homeHasMore = false;
+}
+function setupHomeMore(page) {
+  stopHomeMore();
+  homeSeenSectionKeys = new Set((page.sections || []).map(homeSecKey));
+  homeHasMore = !!page.hasMore;
+  if (!homeHasMore) return;
+  const sentinel = document.createElement('div');
+  sentinel.className = 'home-more-sentinel';
+  els.pageSections.appendChild(sentinel);
+  homeMoreObserver = new IntersectionObserver(async (entries) => {
+    if (!entries.some((e) => e.isIntersecting) || homeMoreLoading || !homeHasMore) return;
+    homeMoreLoading = true;
+    try {
+      const res = await window.lunar.getHomeMore();
+      if (res && res.ok) {
+        const fresh = (res.sections || []).filter((s) => {
+          const k = homeSecKey(s);
+          if (homeSeenSectionKeys.has(k)) return false;
+          homeSeenSectionKeys.add(k);
+          return true;
+        });
+        if (fresh.length) renderSections(els.pageSections, fresh, { cards: true, twoCol: true, append: true });
+        homeHasMore = !!res.hasMore;
+      } else {
+        homeHasMore = false;
+      }
+    } catch { homeHasMore = false; }
+    if (homeHasMore) els.pageSections.appendChild(sentinel);
+    else sentinel.remove();
+    homeMoreLoading = false;
+  }, { root: els.pageSections, rootMargin: '800px' });
+  homeMoreObserver.observe(sentinel);
+}
 function greeting() {
   const h = new Date().getHours();
   if (h >= 4 && h < 11) return 'おはようございます';
@@ -1614,8 +1661,25 @@ function renderPage(page) {
     renderSettingsPage();
     return;
   }
-  els.homeExtras.hidden = page.kind !== 'home';
+  els.homeExtras.hidden = !(page.kind === 'home' && !page.activeFilter);
+  if (page.kind !== 'home') els.homeChips.hidden = true;
   if (page.kind === 'home') {
+    // Feed filter chips (公式ホームのチップ相当)
+    const filters = page.filters || [];
+    els.homeChips.hidden = filters.length < 2;
+    els.homeChips.textContent = '';
+    filters.forEach((label, idx) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (((!page.activeFilter && idx === 0) || label === page.activeFilter) ? ' active' : '');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        if ((!page.activeFilter && idx === 0) || label === page.activeFilter) return;
+        if (idx === 0) openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
+        else openPage(greeting(), () => window.lunar.getHomeFilter(label), { kind: 'home', push: false });
+      });
+      els.homeChips.appendChild(b);
+    });
     const picks = page.quickPicks && page.quickPicks.length
       ? page.quickPicks
       : (page.sections || []).flatMap((s) => s.items || []).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 6);
@@ -1647,9 +1711,17 @@ function renderPage(page) {
       els.quickPicks.appendChild(tile);
     });
     const sections = [...(page.sections || [])];
+    // Drop the feed's own quick-picks shelf only when the tiles above
+    // already cover most of it (history-based picks leave it intact).
+    const pickIds = new Set(picks.map((i) => i.id));
     const firstSongsIdx = sections.findIndex((s) => (s.items || []).some((i) => i.kind === 'song' || i.kind === 'video'));
-    if (firstSongsIdx >= 0) sections.splice(firstSongsIdx, 1);
+    if (firstSongsIdx >= 0) {
+      const secItems = sections[firstSongsIdx].items || [];
+      const overlap = secItems.filter((i) => pickIds.has(i.id)).length;
+      if (secItems.length && overlap >= Math.max(3, secItems.length / 2)) sections.splice(firstSongsIdx, 1);
+    }
     renderSections(els.pageSections, sections, { cards: true, twoCol: true });
+    setupHomeMore(page);
     restorePageScroll();
     return;
   }
@@ -1703,6 +1775,8 @@ async function openPage(title, factory, opts = {}) {
   els.pageManageBtn.hidden = true;
   els.libraryChips.hidden = true;
   els.homeExtras.hidden = true;
+  els.homeChips.hidden = true;
+  stopHomeMore();
   els.pageHero.classList.remove('artist-hero');
   els.pageHero.classList.remove('root-hero');
   els.pageSections.textContent = '';

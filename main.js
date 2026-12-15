@@ -2010,25 +2010,49 @@ ipcMain.handle('open-playlist', (_e, id) => withYt(async (yt) => {
   });
   return { page };
 }));
-async function fetchHomePage() {
+const homeFeeds = new Map();
+let homeActiveFilter = '';
+async function fetchHomePage(filter = '') {
+  const key = String(filter || '');
+  homeActiveFilter = key;
   return withYt(async (yt) => {
-    const page = await cached('home', 60000, async () => {
-      const home = await yt.music.getHomeFeed();
+    const page = await cached(`home:${key}`, 60000, async () => {
+      let feed = await yt.music.getHomeFeed();
+      if (key) feed = await feed.applyFilter(key).catch(() => feed);
+      homeFeeds.set(key, feed);
       let quickPicks = [];
-      try {
-        const auth = await getAuthedInnertube();
-        if (auth) {
-          const histItems = await fetchYtmHistoryItems(auth, 1).catch(() => null);
-          if (histItems) quickPicks = histItems.slice(0, 6);
-        }
-      } catch { /* fall through to home feed below */ }
-      if (!quickPicks.length) quickPicks = collectTyped(home).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 6);
-      return { title: 'Home', subtitle: '', thumbnail: '', kind: 'home', sections: parseSections(home.sections), quickPicks };
+      if (!key) {
+        try {
+          const auth = await getAuthedInnertube();
+          if (auth) {
+            const histItems = await fetchYtmHistoryItems(auth, 1).catch(() => null);
+            if (histItems) quickPicks = histItems.slice(0, 8);
+          }
+        } catch { /* fall through to home feed below */ }
+        if (!quickPicks.length) quickPicks = collectTyped(feed).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 8);
+      }
+      return {
+        title: 'Home', subtitle: '', thumbnail: '', kind: 'home',
+        filter: key, filters: feed.filters || [], activeFilter: key,
+        hasMore: !!feed.has_continuation,
+        sections: parseSections(feed.sections), quickPicks
+      };
     });
     return { page };
   });
 }
-ipcMain.handle('get-home', () => fetchHomePage());
+async function fetchHomeMore() {
+  return withYt(async () => {
+    const feed = homeFeeds.get(homeActiveFilter);
+    if (!feed || !feed.has_continuation) return { sections: [], hasMore: false };
+    const next = await feed.getContinuation();
+    homeFeeds.set(homeActiveFilter, next);
+    return { sections: parseSections(next.sections), hasMore: !!next.has_continuation };
+  });
+}
+ipcMain.handle('get-home', () => fetchHomePage(''));
+ipcMain.handle('get-home-filter', (_e, label) => fetchHomePage(String(label || '')));
+ipcMain.handle('get-home-more', () => fetchHomeMore());
 /* YouTube Music listening history (FEmusic_history). Note: Innertube's
    getHistory() (FEhistory) is the main YouTube watch history, a
    different product from the Music history. */
