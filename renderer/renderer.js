@@ -2413,6 +2413,8 @@ function updateLunarPhase() {
   else name = '細い月';
   const a = document.getElementById('phaseStopA');
   const b = document.getElementById('phaseStopB');
+  const sa = document.getElementById('splashStopA');
+  const sb = document.getElementById('splashStopB');
   if (a && b) {
     if (frac < 0.5) {
       a.setAttribute('offset', `${Math.round((1 - illum) * 100)}%`);
@@ -2426,10 +2428,35 @@ function updateLunarPhase() {
       b.setAttribute('stop-color', 'rgba(255,255,255,.14)');
     }
   }
+  if (sa && sb && a && b) {
+    sa.setAttribute('offset', a.getAttribute('offset'));
+    sa.setAttribute('stop-color', a.getAttribute('stop-color'));
+    sb.setAttribute('offset', b.getAttribute('offset'));
+    sb.setAttribute('stop-color', b.getAttribute('stop-color'));
+  }
   const label = document.getElementById('lunarPhaseLabel');
   if (label) label.textContent = `${name} — 照明 ${Math.round(illum * 100)}%`;
 }
 updateLunarPhase();
+
+/* Startup splash: brief moonlit intro, skippable, respects reduced motion. */
+const splashEl = document.getElementById('splash');
+let splashHidden = false;
+function hideSplash() {
+  if (splashHidden || !splashEl) return;
+  splashHidden = true;
+  splashEl.classList.add('done');
+  setTimeout(() => { splashEl.remove(); }, 750);
+}
+if (splashEl) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    hideSplash();
+  } else {
+    setTimeout(hideSplash, 1450);
+    splashEl.addEventListener('click', hideSplash);
+    window.addEventListener('keydown', hideSplash, { once: true });
+  }
+}
 
 /* Small handle for automated UI simulation/verification. */
 window.lunarDebug = {

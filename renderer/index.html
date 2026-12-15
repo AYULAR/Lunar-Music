@@ -8,6 +8,23 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="splash" aria-hidden="true">
+    <div class="splash-inner">
+      <svg class="splash-moon" viewBox="0 0 120 120">
+        <defs>
+          <linearGradient id="splashMoonGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop id="splashStopA" offset="30%" stop-color="rgba(255,255,255,.14)"/>
+            <stop id="splashStopB" offset="100%" stop-color="#f2e3bb"/>
+          </linearGradient>
+        </defs>
+        <circle class="splash-halo" cx="60" cy="60" r="52"/>
+        <circle class="splash-disc" cx="60" cy="60" r="34" fill="url(#splashMoonGrad)"/>
+      </svg>
+      <div class="splash-brand"><span>L</span><span>u</span><span>n</span><span>a</span><span>r</span></div>
+      <div class="splash-sub">MUSIC</div>
+      <div class="splash-line"><i></i></div>
+    </div>
+  </div>
   <div id="jacketBlur" aria-hidden="true">
     <img id="blurArtA" alt="">
     <img id="blurArtB" alt="">
