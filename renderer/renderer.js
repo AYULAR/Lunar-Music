@@ -149,9 +149,9 @@ let vizTarget = { bass: 0, level: 0 };
 let vizBarWidthRatio = 0.66;
 let vizBarMaxH = 0.26;
 let vizBarCount = 64;
-let vizSensitivity = 1.35;
+let vizSensitivity = 1.15;
 let vizResponse = 65;
-let vizContrast = 1.2;
+let vizContrast = 1.15;
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -297,10 +297,10 @@ function drawVizCanvas(dtMs) {
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
   // cava-style bars: bottom-anchored rounded bars, one per log band,
-  // vertical accent gradient, peak-hold caps with gravity decay.
-  // The shared pipeline (48 log bands, global-peak normalization,
-  // sample interpolation + dt smoothing) keeps the spectral shape and
-  // the motion smooth — none of the pegged, stepping "fence" look.
+  // vertical accent gradient. The shared pipeline (48 log bands,
+  // slow autosens in the guest, sample interpolation + dt smoothing,
+  // soft-knee shaping here) keeps spectral shape and dynamics —
+  // none of the pegged, flat-topped "box" look.
   const maxH = vizCanvasH * vizBarMaxH;
   const idle = 1 - vizCurrent.level;
   const bars = vizBarCount;
@@ -322,10 +322,12 @@ function drawVizCanvas(dtMs) {
     const loI = Math.floor(pos);
     const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
     const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    // Sensitivity + contrast shaping; per-bar drop limit (relaxed as
-    // response rises) so the high end tapers in a slope instead of
-    // falling off a cliff at the right edge.
-    const shaped = Math.pow(Math.min(1, Math.max(0, bandV) * vizSensitivity + breathe * idle), vizContrast);
+    // Sensitivity + contrast shaping with a soft knee: hot signals
+    // compress toward the ceiling instead of hard-clipping onto it,
+    // so peaks stay distinct and transients keep their shape.
+    const driven = Math.max(0, bandV) * vizSensitivity + breathe * idle;
+    const soft = 1 - Math.exp(-driven * 1.4);
+    const shaped = Math.pow(soft, vizContrast);
     const v = Math.max(shaped, prevV * (0.88 - 0.3 * resp));
     prevV = v;
     const h = Math.max(2, v * maxH);
@@ -1508,8 +1510,8 @@ function renderSettingsPage() {
   const vizPresetRow = row(viz, 'プリセット');
   const VIZ_PRESETS = {
     calm: { label: '落ち着いた', vizSensitivity: 1.0, vizResponse: 25, vizContrast: 1.05 },
-    standard: { label: '標準', vizSensitivity: 1.35, vizResponse: 65, vizContrast: 1.2 },
-    aggressive: { label: '激しい (cava)', vizSensitivity: 1.9, vizResponse: 92, vizContrast: 1.45 }
+    standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15 },
+    aggressive: { label: '激しい (cava)', vizSensitivity: 1.75, vizResponse: 92, vizContrast: 1.35 }
   };
   for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
     const b = document.createElement('button');
@@ -1528,9 +1530,9 @@ function renderSettingsPage() {
   }
   const vizManual = () => { st.vizPreset = 'custom'; };
   slider(viz, '強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; vizManual(); save({ vizIntensity: v, vizPreset: 'custom' }); applyVizIntensity(v); });
-  slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.35, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.2, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
   slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
   const countRow = row(viz, 'バンド数');

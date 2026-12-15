@@ -281,7 +281,10 @@ function guestInstallVisualizer() {
     var g = window.__lunarGraph;
     if (!g || !g.an) { window.__lunarViz = null; return; }
     // cava-style analysis: float dB magnitudes averaged per log band,
-    // autosens via a single rolling peak (preserves spectral shape).
+    // with slow autosens gain (cava lowers sensitivity while it clips
+    // and raises it slowly while there's headroom). The previous
+    // instant peak normalization pegged the loudest band near the
+    // ceiling every frame, so bars drew as a flat-topped box.
     if (g.an.smoothingTimeConstant !== undefined) g.an.smoothingTimeConstant = 0.55;
     var d = new Float32Array(g.an.frequencyBinCount);
     g.an.getFloatFrequencyData(d);
@@ -297,18 +300,21 @@ function guestInstallVisualizer() {
       var c = 0;
       for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
       var db = c ? sum / c : -100;
-      var norm01 = Math.max(0, Math.min(1, (db + 86) / 56));
-      raw.push(norm01 * (1 + 1.4 * Math.pow(i / (n - 1), 2.5)));
+      var norm01 = Math.max(0, Math.min(1, (db + 84) / 54));
+      raw.push(norm01 * (1 + 0.9 * Math.pow(i / (n - 1), 2.5)));
     }
-    // Single global rolling peak (not per-band) so the spectral shape
-    // survives: bass towers, treble stays short — like a real spectrum.
-    var rawMax = 0.12;
-    for (var k = 0; k < raw.length; k++) { if (raw[k] > rawMax) rawMax = raw[k]; }
-    var peak = Math.max((window.__lunarVizPeak || 0) * 0.996, rawMax);
-    window.__lunarVizPeak = peak;
-    var bands = raw.map(function (v) {
-      var norm = peak > 0 ? (v / peak) * 0.95 : 0;
-      return Math.round(Math.pow(norm, 0.9) * 1000) / 1000;
+    var gain = window.__lunarVizGain || 1.15;
+    var framePeak = 0;
+    var scaled = raw.map(function (v) {
+      var s = v * gain;
+      if (s > framePeak) framePeak = s;
+      return s;
+    });
+    if (framePeak > 0.97) gain *= 0.995;
+    else if (framePeak < 0.7) gain *= 1.0004;
+    window.__lunarVizGain = Math.max(0.3, Math.min(2.5, gain));
+    var bands = scaled.map(function (v) {
+      return Math.round(Math.max(0, Math.min(1.2, v)) * 1000) / 1000;
     });
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
@@ -1224,7 +1230,7 @@ const SETTINGS_DEFAULTS = {
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
-  discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, vizSensitivity: 1.35, vizResponse: 65, vizContrast: 1.2, vizPreset: 'standard', showUnofficialNote: true, sidebarPlaylistsCollapsed: false
+  discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizPreset: 'standard', showUnofficialNote: true, sidebarPlaylistsCollapsed: false
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
