@@ -270,36 +270,32 @@ function drawVizCanvas(dtMs) {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  // Mirrored smooth wave: the center-line mirror style (cava horizontal
-  // gradient themes, NebulaViz/WebberUI mirrored wave). One filled
-  // ribbon floats mid-screen, mirrored about its center line and
-  // pinched closed at both ends — no baseline, no floor line, and
-  // nothing ever touches the bottom edge of the window.
-  const centerY = vizCanvasH * 0.68;
-  const maxH = vizCanvasH * 0.3;
+  // Bottom-anchored spectral silhouette: the filled wave rises from
+  // the very bottom edge of the window (cava-style grounding), so there
+  // is no in-screen baseline seam, horizon line or reflection — the
+  // shape simply emerges from the bottom edge. Both ends pinch down
+  // to the bottom via an edge window, and the fill dissolves upward.
+  const maxH = vizCanvasH * 0.27;
   const idle = 1 - vizCurrent.level;
   const smooth01 = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
   const edgeWindow = (i) => {
     const f = i / (VIZ_BANDS - 1);
-    return smooth01(f / 0.07) * smooth01((1 - f) / 0.12);
+    return smooth01(f / 0.09) * smooth01((1 - f) / 0.14);
   };
   const ampAt = (arr, i, scale) => {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
     const v = Math.min(1, Math.max(0, arr[i]) + breathe * idle);
-    return Math.pow(v, 1.12) * maxH * scale * edgeWindow(i);
+    return Math.pow(v, 0.95) * maxH * scale * edgeWindow(i);
   };
-  const xAt = (i) => left + availW * (0.015 + 0.97 * (i / (VIZ_BANDS - 1)));
-  const makeLens = (arr, scale) => {
-    const top = new Array(arr.length);
-    const bot = new Array(arr.length);
+  const xAt = (i) => left + availW * (0.03 + 0.94 * (i / (VIZ_BANDS - 1)));
+  const makePts = (arr, scale) => {
+    const out = new Array(arr.length);
     for (let i = 0; i < arr.length; i++) {
-      const a = ampAt(arr, i, scale);
-      top[i] = { x: xAt(i), y: centerY - a };
-      bot[i] = { x: xAt(i), y: centerY + a * 0.55 };
+      out[i] = { x: xAt(i), y: vizCanvasH - ampAt(arr, i, scale) };
     }
-    return { top, bot };
+    return out;
   };
-  const traceSmooth = (pts, closePath) => {
+  const traceSmooth = (pts, closeToBottom) => {
     const p = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -309,63 +305,59 @@ function drawVizCanvas(dtMs) {
       const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
       ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2.x, p2.y);
     }
-    if (closePath) ctx.closePath();
+    if (closeToBottom) {
+      ctx.lineTo(pts[pts.length - 1].x, vizCanvasH);
+      ctx.lineTo(pts[0].x, vizCanvasH);
+      ctx.closePath();
+    }
   };
-  const lensLoop = (lens) => lens.top.concat(lens.bot.slice().reverse());
-  const lensFill = (scale, peakAlpha) => {
-    const g = ctx.createLinearGradient(0, centerY - maxH * scale, 0, centerY + maxH * scale * 0.55);
-    g.addColorStop(0, `rgba(${rgb}, 0)`);
-    g.addColorStop(0.42, `rgba(${rgb}, ${(peakAlpha * 0.45).toFixed(3)})`);
-    g.addColorStop(0.645, `rgba(${rgb}, ${peakAlpha.toFixed(3)})`);
-    g.addColorStop(0.85, `rgba(${rgb}, ${(peakAlpha * 0.4).toFixed(3)})`);
+  const bottomFill = (scale, peakAlpha) => {
+    const g = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH * scale);
+    g.addColorStop(0, `rgba(${rgb}, ${peakAlpha.toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(${rgb}, ${(peakAlpha * 0.42).toFixed(3)})`);
     g.addColorStop(1, `rgba(${rgb}, 0)`);
     return g;
   };
-  // Bass glow: a radial pool centered on the ribbon (arc fill with a
-  // zero-alpha rim, so it can never show a rectangular edge).
+  // Bass glow pooling at the bottom center (radial arc, zero-alpha rim).
   const glowCx = left + availW / 2;
   const glowR = availW * 0.42;
-  const glow = ctx.createRadialGradient(glowCx, centerY, 0, glowCx, centerY, glowR);
-  glow.addColorStop(0, `rgba(${rgb}, ${(0.04 + vizCurrent.bass * 0.09).toFixed(3)})`);
+  const glow = ctx.createRadialGradient(glowCx, vizCanvasH, 0, glowCx, vizCanvasH, glowR);
+  glow.addColorStop(0, `rgba(${rgb}, ${(0.05 + vizCurrent.bass * 0.1).toFixed(3)})`);
   glow.addColorStop(1, `rgba(${rgb}, 0)`);
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(glowCx, centerY, glowR, 0, Math.PI * 2);
+  ctx.arc(glowCx, vizCanvasH, glowR, 0, Math.PI * 2);
   ctx.fill();
-  // Ghost ribbon: the same lens ~200ms in the past, smaller and fainter.
+  // Ghost wash: the same silhouette ~200ms in the past, fill only (no
+  // crest stroke — a second stray line reads as noise behind the UI).
   const ghost = vizGhosts[0];
   if (ghost && ghost !== vizSmooth) {
-    const gl = makeLens(ghost, 0.55);
-    traceSmooth(lensLoop(gl), true);
-    ctx.fillStyle = lensFill(0.55, 0.16);
+    const gpts = makePts(ghost, 0.55);
+    traceSmooth(gpts, true);
+    ctx.fillStyle = bottomFill(0.55, 0.13);
     ctx.fill();
-    traceSmooth(gl.top, false);
-    ctx.strokeStyle = `rgba(${rgb}, .22)`;
-    ctx.lineWidth = Math.max(2, vizCanvasW * 0.0018);
-    ctx.lineJoin = 'round';
-    ctx.stroke();
   }
-  // Main ribbon fill.
-  const lens = makeLens(vizSmooth, 1);
-  traceSmooth(lensLoop(lens), true);
-  ctx.fillStyle = lensFill(1, 0.38);
+  // Main silhouette.
+  const pts = makePts(vizSmooth, 1);
+  traceSmooth(pts, true);
+  ctx.fillStyle = bottomFill(1, 0.4);
   ctx.fill();
   // Crest: horizontal color ramp (deep accent at bass → pale at treble,
   // like cava's horizontal gradient themes), glow pass + bright core.
   const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
   const mixWhite = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
   const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
-  const cc1 = mixWhite(0), cc2 = mixWhite(0.35), cc3 = mixWhite(0.62);
+  const cc1 = mixWhite(0), cc2 = mixWhite(0.25), cc3 = mixWhite(0.45);
   crestGrad.addColorStop(0, `rgba(${cc1[0]}, ${cc1[1]}, ${cc1[2]}, .85)`);
   crestGrad.addColorStop(0.55, `rgba(${cc2[0]}, ${cc2[1]}, ${cc2[2]}, .8)`);
   crestGrad.addColorStop(1, `rgba(${cc3[0]}, ${cc3[1]}, ${cc3[2]}, .75)`);
-  traceSmooth(lens.top, false);
+  traceSmooth(pts, false);
   ctx.strokeStyle = crestGrad;
   ctx.globalAlpha = 0.5;
   ctx.lineWidth = Math.max(5, vizCanvasW * 0.0045);
   ctx.lineJoin = 'round';
   ctx.stroke();
-  traceSmooth(lens.top, false);
+  traceSmooth(pts, false);
   ctx.globalAlpha = 1;
   ctx.strokeStyle = crestGrad;
   ctx.lineWidth = Math.max(1.4, vizCanvasW * 0.0011);

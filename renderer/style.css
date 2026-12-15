@@ -157,10 +157,6 @@ body.viz-on.has-art #jacketBlur { opacity: calc(.5 + var(--viz-level, 0) * .45);
 #vizCanvas {
   position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
   pointer-events: none; opacity: 0; transition: opacity .6s ease;
-  /* Safety fade: the canvas itself dissolves before the bottom edge,
-     so no drawn shape can ever show a hard cut at the window bottom. */
-  -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent 99%);
-  mask-image: linear-gradient(to bottom, #000 80%, transparent 99%);
 }
 body.expanded.viz-on #vizCanvas { opacity: .34; }
 body.light.expanded.viz-on #vizCanvas { opacity: .5; }
