@@ -275,20 +275,38 @@ function guestSetRecordHistory(on) {
 function guestInstallVisualizer() {
   if (window.__lunarVizLoop) return true;
   window.__lunarVizLoop = true;
+  // cava EQ shape: pow(freq, 0.85) / binCount, normalized by its
+  // geometric mean. Computed once; the tick uses linear magnitudes.
+  var eqNorm = [];
+  (function () {
+    var n0 = 48;
+    var maxBin0 = 440;
+    var logs = 0;
+    var tmp = [];
+    for (var i = 0; i < n0; i++) {
+      var lo = Math.max(1, Math.floor(Math.pow(maxBin0, i / n0)));
+      var hi = Math.max(lo + 1, Math.floor(Math.pow(maxBin0, (i + 1) / n0)));
+      var freq = 50 * Math.pow(200, (i + 1) / n0);
+      var eq = Math.pow(freq, 0.85) / Math.max(1, hi - lo);
+      tmp.push(eq);
+      logs += Math.log(eq);
+    }
+    var geo = Math.exp(logs / n0);
+    for (var j = 0; j < n0; j++) eqNorm.push(tmp[j] / geo);
+  })();
   var tick = function () {
     requestAnimationFrame(tick);
     if (!window.__lunarVizOn) return;
     var g = window.__lunarGraph;
     if (!g || !g.an) { window.__lunarViz = null; return; }
-    // cava-style analysis: float dB magnitudes averaged per log band,
-    // with slow autosens gain (cava lowers sensitivity while it clips
-    // and raises it slowly while there's headroom). The previous
-    // instant peak normalization pegged the loudest band near the
-    // ceiling every frame, so bars drew as a flat-topped box.
+    // cava core, WebAudio edition: sum LINEAR magnitudes per log band
+    // (dB-domain averaging compressed everything toward the ceiling,
+    // which is why bars sat pegged near the top), shaped by the EQ
+    // curve above. Autosens/smoothing live in the renderer.
     if (g.an.smoothingTimeConstant !== undefined) g.an.smoothingTimeConstant = 0.55;
     var d = new Float32Array(g.an.frequencyBinCount);
     g.an.getFloatFrequencyData(d);
-    var raw = [];
+    var bands = [];
     var n = 48;
     // ~10 kHz cutoff like cava's default: bands above that are near
     // silence in most music and made the right edge dive off a cliff.
@@ -297,25 +315,10 @@ function guestInstallVisualizer() {
       var lo = Math.max(1, Math.floor(Math.pow(maxBin, i / n)));
       var hi = Math.max(lo + 1, Math.floor(Math.pow(maxBin, (i + 1) / n)));
       var sum = 0;
-      var c = 0;
-      for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
-      var db = c ? sum / c : -100;
-      var norm01 = Math.max(0, Math.min(1, (db + 84) / 54));
-      raw.push(norm01 * (1 + 0.9 * Math.pow(i / (n - 1), 2.5)));
+      for (var j = lo; j < Math.min(hi, d.length); j++) { sum += Math.pow(10, d[j] / 20); }
+      var v = sum * eqNorm[i];
+      bands.push(Math.round(Math.min(3, v) * 10000) / 10000);
     }
-    var gain = window.__lunarVizGain || 1.15;
-    var framePeak = 0;
-    var scaled = raw.map(function (v) {
-      var s = v * gain;
-      if (s > framePeak) framePeak = s;
-      return s;
-    });
-    if (framePeak > 0.97) gain *= 0.995;
-    else if (framePeak < 0.7) gain *= 1.0004;
-    window.__lunarVizGain = Math.max(0.3, Math.min(2.5, gain));
-    var bands = scaled.map(function (v) {
-      return Math.round(Math.max(0, Math.min(1.2, v)) * 1000) / 1000;
-    });
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
   requestAnimationFrame(tick);

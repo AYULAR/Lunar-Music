@@ -240,6 +240,13 @@ const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
 let vizBandCurrent = new Float32Array(VIZ_BANDS);
 let vizSmooth = new Float32Array(VIZ_BANDS);
 let vizSmoothTmp = new Float32Array(VIZ_BANDS);
+// cava core state (cavacore.c): gravity fall, integral memory, peak.
+let vizMem = new Float32Array(VIZ_BANDS);
+let vizPeak = new Float32Array(VIZ_BANDS);
+let vizFall = new Float32Array(VIZ_BANDS);
+let vizPrevOut = new Float32Array(VIZ_BANDS);
+let vizAutosens = 1;
+let vizSensInit = true;
 let vizGhosts = [];
 let vizParticles = [];
 let vizCanvasW = 0;
@@ -260,32 +267,58 @@ function drawVizCanvas(dtMs) {
   const dt = dtMs || 16;
   const now = performance.now();
   const resp = vizResponse / 100;
-  const attackTau = 90 - 72 * resp;
-  const releaseTau = 320 - 250 * resp;
-  // Interpolate between the two newest samples (played back over the
-  // following interval), then chase with dt-corrected attack/release
-  // smoothing — motion glides at display rate instead of stepping at
-  // the sample rate.
-  if (vizSamples.length) {
-    const s1 = vizSamples[vizSamples.length - 1];
-    const s0 = vizSamples.length > 1 ? vizSamples[vizSamples.length - 2] : s1;
-    const span = Math.max(8, s1.at - s0.at);
-    const t = Math.min(1, Math.max(0, (now - s1.at) / span));
-    for (let i = 0; i < VIZ_BANDS; i++) {
-      const tv = s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t;
-      const cur = vizBandCurrent[i];
-      const tau = tv > cur ? attackTau : releaseTau;
-      vizBandCurrent[i] = cur + (tv - cur) * (1 - Math.exp(-dt / tau));
+  // cava core (cavacore.c), run per frame on the interpolated input:
+  // gravity fall (peak hangs, then drops quadratically), integral
+  // smoothing, and autosens that backs off while anything overshoots
+  // the sensitivity ceiling and creeps up while there's headroom.
+  {
+    const fps = Math.max(1, 1000 / Math.max(1, dt));
+    const framerateMod = 66 / fps;
+    const nr = 0.9 - 0.3 * resp;
+    const gravityMod = Math.pow(framerateMod, 2.5) * 2 / nr;
+    const integralMod = Math.pow(framerateMod, 0.1);
+    const clipLevel = 0.75 + 0.35 * vizSensitivity;
+    let s0 = null, s1 = null, t = 1, span = 1;
+    if (vizSamples.length) {
+      s1 = vizSamples[vizSamples.length - 1];
+      s0 = vizSamples.length > 1 ? vizSamples[vizSamples.length - 2] : s1;
+      span = Math.max(8, s1.at - s0.at);
+      t = Math.min(1, Math.max(0, (now - s1.at) / span));
     }
-  }
-  // One light spatial pass (amount shrinks as response rises, so the
-  // aggressive end keeps cava-like peaky bars instead of mush).
-  const smoothAmt = 0.65 - 0.5 * resp;
-  for (let i = 0; i < VIZ_BANDS; i++) {
-    const a = vizBandCurrent[Math.max(0, i - 1)];
-    const b = vizBandCurrent[i];
-    const c = vizBandCurrent[Math.min(VIZ_BANDS - 1, i + 1)];
-    vizSmooth[i] = b * (1 - smoothAmt) + ((a + 2 * b + c) / 4) * smoothAmt;
+    let overshoot = false;
+    let bassSum = 0, levelSum = 0;
+    for (let i = 0; i < VIZ_BANDS; i++) {
+      const rawIn = s1 ? s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t : vizBandCurrent[i];
+      const scaled = Math.pow(Math.max(0, rawIn), vizContrast) * vizAutosens;
+      let out;
+      if (scaled < vizPrevOut[i]) {
+        out = vizPeak[i] * (1 - vizFall[i] * vizFall[i] * gravityMod);
+        if (out < 0) out = 0;
+        vizFall[i] += 0.028 * (dt / 16.667);
+      } else {
+        vizPeak[i] = scaled;
+        vizFall[i] = 0;
+        out = scaled;
+      }
+      vizPrevOut[i] = out;
+      out = vizMem[i] * nr / integralMod + out;
+      vizMem[i] = out;
+      if (out > clipLevel) overshoot = true;
+      const clipped = Math.min(1, out);
+      vizBandCurrent[i] = clipped;
+      levelSum += clipped;
+      if (i < 4) bassSum += clipped;
+    }
+    if (overshoot) {
+      vizAutosens *= (1 - 0.02 * framerateMod);
+      vizSensInit = false;
+    } else {
+      vizAutosens *= (1 + (vizSensInit ? 0.1 : 0.001) * framerateMod);
+    }
+    vizAutosens = Math.max(0.02, Math.min(30, vizAutosens));
+    vizSmooth.set(vizBandCurrent);
+    vizTarget.bass = bassSum / 4;
+    vizTarget.level = levelSum / VIZ_BANDS;
   }
   vizGhosts.push(Float32Array.from(vizSmooth));
   if (vizGhosts.length > 12) vizGhosts.shift();
@@ -315,21 +348,13 @@ function drawVizCanvas(dtMs) {
   grad.addColorStop(0.55, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, .5)`);
   grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .35)`);
   ctx.fillStyle = grad;
-  let prevV = 0;
   for (let i = 0; i < bars; i++) {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
     const pos = (i / (bars - 1)) * (VIZ_BANDS - 1);
     const loI = Math.floor(pos);
     const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
     const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    // Sensitivity + contrast shaping with a soft knee: hot signals
-    // compress toward the ceiling instead of hard-clipping onto it,
-    // so peaks stay distinct and transients keep their shape.
-    const driven = Math.max(0, bandV) * vizSensitivity + breathe * idle;
-    const soft = 1 - Math.exp(-driven * 1.4);
-    const shaped = Math.pow(soft, vizContrast);
-    const v = Math.max(shaped, prevV * (0.88 - 0.3 * resp));
-    prevV = v;
+    const v = Math.min(1, Math.max(0, bandV) + breathe * idle);
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
     const y = vizCanvasH - h;
@@ -1511,7 +1536,7 @@ function renderSettingsPage() {
   const VIZ_PRESETS = {
     calm: { label: '落ち着いた', vizSensitivity: 1.0, vizResponse: 25, vizContrast: 1.05 },
     standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15 },
-    aggressive: { label: '激しい (cava)', vizSensitivity: 1.75, vizResponse: 92, vizContrast: 1.35 }
+    aggressive: { label: '激しい (cava)', vizSensitivity: 1.9, vizResponse: 92, vizContrast: 1.35 }
   };
   for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
     const b = document.createElement('button');
