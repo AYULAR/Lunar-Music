@@ -1499,6 +1499,85 @@ function parseSearchAll(search) {
   }
   return { top, groups };
 }
+function promoteExactMatch(q, data) {
+  if (!data || !data.groups) return;
+  const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
+  const tokens = String(q || '').split(/\s+/).filter(Boolean);
+  if (!tokens.length) return;
+  // Interpretations: whole query as title, or "<artist> <title...>" split.
+  // The artist segment must match an item's artist segment exactly, so
+  // generic multi-word queries are not accidentally promoted.
+  const interps = [{ tp: norm(q), ap: '' }];
+  if (tokens.length >= 2) interps.push({ tp: norm(tokens.slice(1).join(' ')), ap: norm(tokens[0]) });
+  const score = (it) => {
+    const t = norm(it && it.title);
+    let bestScore = 0;
+    for (const interp of interps) {
+      if (!interp.tp) continue;
+      let s = 0;
+      if (t === interp.tp) s += 3;
+      else if (t.startsWith(interp.tp)) s += 2;
+      else if (t.includes(interp.tp)) s += 1;
+      if (interp.ap) {
+        const segs = String((it && (it.artistName || it.subtitle)) || '').split('•').map(norm);
+        if (segs.includes(interp.ap)) s += 1;
+      }
+      if (s > bestScore) bestScore = s;
+    }
+    return bestScore;
+  };
+  let best = null;
+  for (const g of ['songs', 'videos']) {
+    for (const it of data.groups[g] || []) {
+      const s = score(it);
+      if (s >= 3 && (!best || s > best.s)) best = { it, g, s };
+    }
+  }
+  if (!best) return;
+  const topScore = data.top ? score(data.top) : -1;
+  const group = data.groups[best.g];
+  const rest = group.filter((x) => x.id !== best.it.id);
+  if (data.top && best.s <= topScore) {
+    data.groups[best.g] = [best.it, ...rest];
+    return;
+  }
+  const oldTop = data.top;
+  data.groups[best.g] = rest;
+  data.top = best.it;
+  if (oldTop && (oldTop.kind === 'song' || oldTop.kind === 'video') && oldTop.id !== best.it.id) {
+    const g = oldTop.kind === 'video' ? 'videos' : 'songs';
+    if (!data.groups[g].some((x) => x.id === oldTop.id)) data.groups[g].unshift(oldTop);
+  }
+}
+async function mergedSearch(yt, q) {
+  const filteredP = yt.music.search(q, { type: 'song' }).catch(() => null);
+  const search = await yt.music.search(q);
+  const merged = parseSearchAll(search);
+  const fs = await filteredP;
+  if (fs) {
+    const fp = parseSearchAll(fs);
+    for (const it of fp.groups.songs) {
+      if (merged.top && merged.top.id === it.id) continue;
+      if (!merged.groups.songs.some((x) => x.id === it.id)) merged.groups.songs.push(it);
+    }
+  }
+  let cur = search;
+  for (let p = 0; p < 2; p++) {
+    if (!cur || !cur.has_continuation || typeof cur.getContinuation !== 'function') break;
+    const next = await cur.getContinuation().catch(() => null);
+    if (!next) break;
+    const more = parseSearchAll(next);
+    for (const key of Object.keys(merged.groups)) {
+      for (const it of more.groups[key]) {
+        if (merged.top && merged.top.id === it.id) continue;
+        if (!merged.groups[key].some((x) => x.id === it.id)) merged.groups[key].push(it);
+      }
+    }
+    cur = next;
+  }
+  promoteExactMatch(q, merged);
+  return merged;
+}
 function parsePlaylistPanel(panel) {
   return ((panel && panel.contents) || []).map((item) => ({
     kind: 'song',
@@ -1550,7 +1629,8 @@ ipcMain.handle('search-all', async (_e, query, filter) => {
     const FILTER_TYPES = { songs: 'song', videos: 'video', albums: 'album', artists: 'artist', playlists: 'playlist', song: 'song', video: 'video', album: 'album', artist: 'artist', playlist: 'playlist' };
     const type = filter && filter !== 'all' ? (FILTER_TYPES[filter] || filter) : undefined;
     const data = await cached(`search:${type || 'all'}:${q}`, 300000, async () => {
-      const search = await yt.music.search(q, type ? { type } : undefined);
+      if (!type) return mergedSearch(yt, q);
+      const search = await yt.music.search(q, { type });
       const merged = parseSearchAll(search);
       // Pull up to two continuation pages (filtered searches / shelves).
       let cur = search;
@@ -1561,11 +1641,13 @@ ipcMain.handle('search-all', async (_e, query, filter) => {
         const more = parseSearchAll(next);
         for (const key of Object.keys(merged.groups)) {
           for (const it of more.groups[key]) {
+            if (merged.top && merged.top.id === it.id) continue;
             if (!merged.groups[key].some((x) => x.id === it.id)) merged.groups[key].push(it);
           }
         }
         cur = next;
       }
+      promoteExactMatch(q, merged);
       return merged;
     });
     return { data };
@@ -2168,11 +2250,11 @@ async function handleApiRequest(req, res) {
   if (route === 'POST search') {
     const q = String(body.query || '').trim();
     if (!q) return apiJson(res, 400, { error: 'query required' });
-    const data = await withYt(async (yt) => {
-      const s = await yt.music.search(q);
-      return parseSearchAll(s);
-    });
-    const results = [...((data && data.groups && data.groups.songs) || []), ...((data && data.groups && data.groups.videos) || [])]
+    const data = await withYt(async (yt) => mergedSearch(yt, q));
+    const topHit = data && data.top && (data.top.kind === 'song' || data.top.kind === 'video') ? [data.top] : [];
+    const seenIds = new Set(topHit.map((i) => i.id));
+    const results = [...topHit, ...((data && data.groups && data.groups.songs) || []), ...((data && data.groups && data.groups.videos) || [])]
+      .filter((i) => i && !seenIds.has(i.id) && seenIds.add(i.id))
       .slice(0, 10)
       .map((i) => ({ videoId: i.id, title: i.title || '', artist: i.artistName || i.subtitle || '', duration: i.duration || '', thumbnail: i.thumbnail || '', kind: i.kind || 'song', playlistId: i.playlistId || '' }));
     return apiJson(res, 200, { query: q, results });
