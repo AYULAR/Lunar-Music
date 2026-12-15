@@ -153,6 +153,8 @@ let vizSensitivity = 1.15;
 let vizResponse = 65;
 let vizContrast = 1.15;
 let vizCeiling = 1.0;
+let vizColorMode = 'accent';
+let vizCustomColor = [192, 95, 142];
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -214,6 +216,10 @@ function applyVizParams(st) {
   if (Number.isFinite(r)) vizResponse = Math.max(0, Math.min(100, r));
   if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
   if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
+  if (st.vizColorMode === 'gaming' || st.vizColorMode === 'accent' || st.vizColorMode === 'custom') vizColorMode = st.vizColorMode;
+  if (typeof st.vizCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(st.vizCustomColor)) {
+    vizCustomColor = [1, 3, 5].map((i) => parseInt(st.vizCustomColor.slice(i, i + 2), 16));
+  }
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -372,15 +378,26 @@ function drawVizCanvas(dtMs) {
   const bars = vizBarCount;
   const slot = availW / bars;
   const bw = Math.max(2, slot * vizBarWidthRatio);
-  const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
+  const partsRgb = vizColorMode === 'gaming'
+    ? hslToRgb((now * 0.045) % 360, 0.85, 0.6)
+    : vizColorMode === 'custom'
+      ? vizCustomColor
+      : rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
   const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
-  const gBot = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
-  const gMid = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
-  const gTop = hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
+  const isGaming = vizColorMode === 'gaming';
+  const gBot = isGaming
+    ? hslToRgb(baseHue, 1, 0.5)
+    : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
+  const gMid = isGaming
+    ? hslToRgb(baseHue + 45, 1, 0.55)
+    : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
+  const gTop = isGaming
+    ? hslToRgb(baseHue + 90, 1, 0.65)
+    : hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
   const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, .9)`);
-  grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, .6)`);
-  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .45)`);
+  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : '.9'})`);
+  grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.75' : '.6'})`);
+  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.55' : '.45'})`);
   ctx.fillStyle = grad;
   for (let i = 0; i < bars; i++) {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
@@ -401,8 +418,10 @@ function drawVizCanvas(dtMs) {
     ctx.fill();
     // Frequency hue ramp: tint toward a hue-rotated accent across the
     // spectrum (bass near accent, treble shifted) for richer color.
-    const tintRgb = hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, Math.min(1, Math.max(baseSat * 1.2, 0.55)), 0.55);
-    ctx.fillStyle = `rgba(${tintRgb[0]}, ${tintRgb[1]}, ${tintRgb[2]}, .28)`;
+    const tintRgb = isGaming
+      ? hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, 1, 0.55)
+      : hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, Math.min(1, Math.max(baseSat * 1.2, 0.55)), 0.55);
+    ctx.fillStyle = `rgba(${tintRgb[0]}, ${tintRgb[1]}, ${tintRgb[2]}, ${isGaming ? '.35' : '.28'})`;
     ctx.fill();
     ctx.fillStyle = grad;
   }
@@ -1592,21 +1611,47 @@ function renderSettingsPage() {
     });
     vizPresetRow.appendChild(b);
   }
-  const vizManual = () => { st.vizPreset = 'custom'; };
+  const colorRow = row(viz, 'カラー');
+  for (const [mode, label] of [['accent', 'アクセント'], ['gaming', 'ゲーミング'], ['custom', 'カスタム']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.mode = mode;
+    b.className = 'chip' + ((st.vizColorMode || 'accent') === mode ? ' active' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => { st.vizColorMode = mode; save({ vizColorMode: mode }); applyVizParams(st); renderSettingsPage(); });
+    colorRow.appendChild(b);
+  }
+  const customColorInp = document.createElement('input');
+  customColorInp.type = 'color';
+  customColorInp.className = 'settings-color';
+  customColorInp.value = (typeof st.vizCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(st.vizCustomColor)) ? st.vizCustomColor : '#c05f8e';
+  customColorInp.title = 'カスタムカラー';
+  customColorInp.addEventListener('input', () => {
+    st.vizColorMode = 'custom';
+    st.vizCustomColor = customColorInp.value;
+    save({ vizColorMode: 'custom', vizCustomColor: customColorInp.value });
+    applyVizParams(st);
+    colorRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.mode === 'custom'));
+  });
+  colorRow.appendChild(customColorInp);
+  const vizManual = () => {
+    st.vizPreset = 'custom';
+    vizPresetRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
+  };
   slider(viz, '強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; vizManual(); save({ vizIntensity: v, vizPreset: 'custom' }); applyVizIntensity(v); });
   slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, '上限', 0.5, 3.0, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); save({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
-  slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
+  slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; vizManual(); save({ vizBarHeight: v, vizPreset: 'custom' }); applyVizBars(st.vizBarWidth, v); });
+  slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; vizManual(); save({ vizBarWidth: v, vizPreset: 'custom' }); applyVizBars(v, st.vizBarHeight); });
   const countRow = row(viz, 'バンド数');
   for (const n of [64, 32, 16]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'chip' + ((st.vizBarCount || 64) === n ? ' active' : '');
     b.textContent = `${n}本`;
-    b.addEventListener('click', () => { st.vizBarCount = n; save({ vizBarCount: n }); applyVizBars(st.vizBarWidth, st.vizBarHeight, n); renderSettingsPage(); });
+    b.addEventListener('click', () => { st.vizBarCount = n; vizManual(); save({ vizBarCount: n, vizPreset: 'custom' }); applyVizBars(st.vizBarWidth, st.vizBarHeight, n); renderSettingsPage(); });
     countRow.appendChild(b);
   }
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; save({ skipSilence: v }); });
