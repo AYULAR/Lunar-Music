@@ -7,7 +7,7 @@ const els = {
   volume: $('volume'), status: $('statusText'),
   shuffleBtn: $('shuffleBtn'), repeatBtn: $('repeatBtn'),
   modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
-  playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'),
+  playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), speedBtn: $('speedBtn'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
@@ -50,6 +50,9 @@ let currentTitleText = '';
 let currentArtistText = '';
 let currentDurationSec = 0;
 let currentTimeSec = 0;
+let lastStateAt = 0;
+let currentRate = 1;
+let isPlayingState = false;
 let panelLyricsSynced = null;
 let currentView = 'player';
 let viewStack = [];
@@ -363,7 +366,7 @@ function serializeQueueItem(item) {
 function hideContextMenu() {
   if (els.contextMenu) els.contextMenu.hidden = true;
 }
-function openContextMenu(item, anchor) {
+function openContextMenu(item, anchor, pos) {
   const menu = els.contextMenu;
   menu.textContent = '';
   menu.hidden = false;
@@ -389,7 +392,17 @@ function openContextMenu(item, anchor) {
       if (panelType === 'queue') renderQueuePanelContent();
     });
     add('プレイリストに追加', () => openPlaylistPicker(item));
-    if (currentPlaylistOwned()) {
+    if (panelType === 'queue') {
+      add('先頭に移動', async () => {
+        panelCustomItems = await window.lunar.moveQueueFront(item.id).catch(() => panelCustomItems);
+        renderQueuePanelContent();
+      });
+      add('キューから削除', async () => {
+        panelCustomItems = await window.lunar.removeFromQueue(item.id).catch(() => panelCustomItems);
+        renderQueuePanelContent();
+      });
+    }
+    if (panelType !== 'queue' && currentPlaylistOwned()) {
       add('プレイリストから削除', async () => {
         const res = await window.lunar.removeFromPlaylist(currentNav.id, [item.id]).catch((err) => ({ ok: false, error: err.message }));
         showToast({
@@ -427,9 +440,15 @@ function openContextMenu(item, anchor) {
     const st = els.downloadStatus;
     if (st) st.textContent = 'リンクをコピーしました';
   });
-  const r = anchor.getBoundingClientRect();
-  menu.style.top = `${r.bottom + 6}px`;
-  menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 230))}px`;
+  if (pos) {
+    const mh = menu.offsetHeight || 240;
+    menu.style.left = `${Math.max(8, Math.min(pos.x, window.innerWidth - 230))}px`;
+    menu.style.top = `${Math.max(8, Math.min(pos.y, window.innerHeight - mh - 8))}px`;
+  } else {
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = `${r.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 230))}px`;
+  }
 }
 document.addEventListener('click', (e) => {
   if (els.contextMenu && !els.contextMenu.hidden && !e.target.closest('#contextMenu') && !e.target.closest('.row-menu-btn')) {
@@ -437,7 +456,7 @@ document.addEventListener('click', (e) => {
   }
 }, true);
 document.addEventListener('click', (e) => {
-  if (panelType && !e.target.closest('#sidePanel') && !e.target.closest('#queueBtn, #barQueue, #lyricsBtn, #barLyrics')) {
+  if (panelType && !e.target.closest('#sidePanel') && !e.target.closest('#contextMenu') && !e.target.closest('#modalOverlay') && !e.target.closest('#queueBtn, #barQueue, #lyricsBtn, #barLyrics')) {
     closeSidePanel();
   }
 }, true);
@@ -533,9 +552,6 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
   titleInp.type = 'text';
   titleInp.placeholder = 'プレイリスト名';
   fieldRow(body, '名前', titleInp);
-  const descInp = document.createElement('textarea');
-  descInp.placeholder = '説明（任意）';
-  fieldRow(body, '説明', descInp);
   const privSel = document.createElement('select');
   for (const [v, l] of [['PRIVATE', '非公開'], ['UNLISTED', '限定公開'], ['PUBLIC', '公開']]) {
     const o = document.createElement('option');
@@ -553,7 +569,7 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
     createBtn.disabled = true;
     status.textContent = '作成中…';
     status.className = 'modal-status';
-    const res = await window.lunar.createPlaylist({ title, description: descInp.value.trim(), privacy: privSel.value, videoIds: prefillVideoId ? [prefillVideoId] : [] }).catch((err) => ({ ok: false, error: err.message }));
+    const res = await window.lunar.createPlaylist({ title, privacy: privSel.value, videoIds: prefillVideoId ? [prefillVideoId] : [] }).catch((err) => ({ ok: false, error: err.message }));
     if (!res || !res.ok) {
       createBtn.disabled = false;
       status.textContent = `作成できませんでした: ${(res && res.error) || ''}`;
@@ -791,6 +807,10 @@ function makeRow(item, index, opts = {}) {
   }
   btn.appendChild(makeMenuButton(item));
   btn.addEventListener('click', () => openItem(item));
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
+  });
   btn.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); }
   });
@@ -826,6 +846,10 @@ function makeCard(item, index) {
   btn.append(title, sub);
   btn.appendChild(makeMenuButton(item));
   btn.addEventListener('click', () => openItem(item));
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
+  });
   btn.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); }
   });
@@ -1893,6 +1917,9 @@ window.lunar.onState((s) => {
   if (s.artist) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
   currentTimeSec = s.currentTime || 0;
   currentDurationSec = s.duration || 0;
+  lastStateAt = Date.now();
+  currentRate = s.playbackRate || 1;
+  isPlayingState = !s.paused && !s.isAd;
   els.album.textContent = s.album || '';
 
   const art = s.artwork || '';
@@ -1956,6 +1983,17 @@ window.lunar.onState((s) => {
   if (document.activeElement !== els.volume) els.volume.value = String(Math.round((s.volume ?? 0.8) * 100));
   if (document.activeElement !== els.barVolume) els.barVolume.value = String(Math.round((s.volume ?? 0.8) * 100));
 });
+// Smooth progress between state polls (main polls every 500ms while playing):
+// interpolate from the last received position instead of stepping.
+setInterval(() => {
+  if (!isPlayingState || !duration || seeking) return;
+  const est = Math.min(duration, currentTimeSec + ((Date.now() - lastStateAt) / 1000) * currentRate);
+  els.curTime.textContent = fmt(est);
+  const pct = (est / duration) * 100;
+  els.seek.value = String(Math.round(pct * 10));
+  updateSeekFill(pct);
+  els.miniSeekFill.style.width = `${pct}%`;
+}, 200);
 window.lunar.onMode(applyMode);
 window.lunar.onMiniMode((m) => document.body.classList.toggle('mini-mode', m));
 window.lunar.getMode().then(applyMode);
@@ -2021,8 +2059,12 @@ els.art.addEventListener('load', () => {
   }
 });
 
-els.playBtn.addEventListener('click', () => window.lunar.toggle());
-els.miniPlay.addEventListener('click', (e) => { e.stopPropagation(); window.lunar.toggle(); });
+function optimisticToggle() {
+  document.body.classList.toggle('playing');
+  window.lunar.toggle();
+}
+els.playBtn.addEventListener('click', () => optimisticToggle());
+els.miniPlay.addEventListener('click', (e) => { e.stopPropagation(); optimisticToggle(); });
 els.miniPrev.addEventListener('click', (e) => { e.stopPropagation(); window.lunar.prev(); });
 els.miniNext.addEventListener('click', (e) => { e.stopPropagation(); playNextAction(); });
 els.miniMain.addEventListener('click', () => {
@@ -2076,8 +2118,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === ' ') {
     if (t && t.tagName === 'BUTTON') return;
     e.preventDefault();
-    window.lunar.toggle();
-  } else if (k === 'k') window.lunar.toggle();
+    optimisticToggle();
+  } else if (k === 'k') optimisticToggle();
   else if (k === 'j') window.lunar.seek(Math.max(0, currentTimeSec - 5));
   else if (k === 'l') window.lunar.seek(currentTimeSec + 5);
   else if (k === 'm') window.lunar.mute();
@@ -2102,6 +2144,16 @@ els.album.addEventListener('click', () => {
   if (currentAlbumId) openItem({ kind: 'album', id: currentAlbumId });
 });
 els.barLike.addEventListener('click', () => window.lunar.like());
+els.playerAddBtn.addEventListener('click', () => {
+  if (!currentVideoId) return;
+  openPlaylistPicker({
+    kind: currentTrackKind || 'song',
+    id: currentVideoId,
+    title: currentTitleText,
+    subtitle: currentArtistText,
+    thumbnail: els.art && els.art.src ? els.art.src : ''
+  });
+});
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();

@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('lunar', {
   setCustomQueue: (items) => ipcRenderer.invoke('queue:set', items),
   enqueueQueue: (item) => ipcRenderer.invoke('queue:enqueue', item),
   playNextQueue: (item) => ipcRenderer.invoke('queue:play-next', item),
+  removeFromQueue: (videoId) => ipcRenderer.invoke('queue:remove-video', videoId),
+  moveQueueFront: (videoId) => ipcRenderer.invoke('queue:move-front', videoId),
   clearCustomQueue: () => ipcRenderer.invoke('queue:clear'),
   miniMode: () => ipcRenderer.invoke('window:mini-mode'),
   onMiniMode: (cb) => ipcRenderer.on('mini-mode-changed', (_e, m) => cb(m)),

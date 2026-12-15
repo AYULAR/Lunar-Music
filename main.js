@@ -663,9 +663,17 @@ function createWindow() {
 
 /* ------------------------------- IPC ------------------------------- */
 
+async function pushStateNow() {
+  if (!guestReady() || loadSettings().playbackEngine === 'mpv') return;
+  const state = await runInGuest(guest, guestGetState).catch(() => null);
+  if (state) {
+    lastState = state;
+    if (win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
+  }
+}
 function playerToggle() {
   if (useMpv()) { mpvSend(['cycle', 'pause']); return true; }
-  return runInGuest(guest, guestToggle);
+  return runInGuest(guest, guestToggle).then((r) => pushStateNow().then(() => r));
 }
 function playerNext() {
   if (customQueue.length) {
@@ -721,6 +729,7 @@ async function seedCustomQueueFromGuest() {
 ipcMain.handle('queue:enqueue', async (_e, item) => {
   if (item && item.id) {
     await seedCustomQueueFromGuest();
+    customQueue = customQueue.filter((i) => i.id !== item.id);
     customQueue.push(item);
   }
   return [...customQueue];
@@ -728,7 +737,22 @@ ipcMain.handle('queue:enqueue', async (_e, item) => {
 ipcMain.handle('queue:play-next', async (_e, item) => {
   if (item && item.id) {
     await seedCustomQueueFromGuest();
+    customQueue = customQueue.filter((i) => i.id !== item.id);
     customQueue.unshift(item);
+  }
+  return [...customQueue];
+});
+ipcMain.handle('queue:remove-video', async (_e, videoId) => {
+  await seedCustomQueueFromGuest();
+  customQueue = customQueue.filter((i) => i.id !== String(videoId || ''));
+  return [...customQueue];
+});
+ipcMain.handle('queue:move-front', async (_e, videoId) => {
+  await seedCustomQueueFromGuest();
+  const idx = customQueue.findIndex((i) => i.id === String(videoId || ''));
+  if (idx > 0) {
+    const [it] = customQueue.splice(idx, 1);
+    customQueue.unshift(it);
   }
   return [...customQueue];
 });
@@ -759,12 +783,12 @@ function guestReady() {
 function playerPlay() {
   if (useMpv()) { mpvSend(['set_property', 'pause', false]); return true; }
   if (!guestReady()) return false;
-  return runInGuest(guest, guestPlay);
+  return runInGuest(guest, guestPlay).then((r) => pushStateNow().then(() => r));
 }
 function playerPause() {
   if (useMpv()) { mpvSend(['set_property', 'pause', true]); return true; }
   if (!guestReady()) return false;
-  return runInGuest(guest, guestPause);
+  return runInGuest(guest, guestPause).then((r) => pushStateNow().then(() => r));
 }
 function playerSeek(sec) {
   const s = Number(sec) || 0;
