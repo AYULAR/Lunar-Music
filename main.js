@@ -1081,7 +1081,9 @@ function playerRepeatClick() {
     return mpvRepeat;
   }
   if (!guestReady()) return false;
-  return runInGuest(guest, guestClick, 'repeat');
+  return runInGuest(guest, guestClick, 'repeat')
+    .then((r) => new Promise((res) => setTimeout(res, 250))
+      .then(() => pushStateNow()).then(() => r));
 }
 async function playerLikeToggle() {
   if (useMpv()) {

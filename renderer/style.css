@@ -1021,19 +1021,22 @@ body.theater #pageView, body.theater #searchView { display: none !important; }
 body.theater .download-status { margin-top: 8px; min-height: 0; }
 body.theater #playerView {
   display: flex; flex-direction: column; align-items: center;
-  padding: 2.5vh 5vw; overflow: hidden;
+  padding: 2.5vh 5vw; overflow: hidden; row-gap: clamp(16px, 2.6vh, 28px);
   animation: theaterIn .55s var(--ease-out) both;
 }
 body.theater .art-stage { margin-top: auto; }
 body.theater .right-col { margin-bottom: auto; }
 @keyframes theaterIn { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
-body.theater .art-stage { width: min(46vh, 600px); flex: none; }
+/* Fixed-height artwork slot: the frame keeps the source aspect
+   (square songs, 16:9 videos) but its height never changes, so the
+   UI below does not move when the track kind changes. */
+body.theater .art-stage { height: min(44vh, 600px); width: auto; max-width: 92vw; flex: none; }
 body.theater .right-col { flex: none; }
 @media (max-height: 900px) {
-  body.theater .art-stage { width: min(38vh, 480px); }
+  body.theater .art-stage { height: min(34vh, 480px); }
 }
 @media (max-height: 760px) {
-  body.theater .art-stage { width: min(30vh, 420px); }
+  body.theater .art-stage { height: min(27vh, 420px); }
   body.theater h1 { font-size: clamp(24px, 3vh, 34px); }
   body.theater .seek-row { margin-top: 10px; }
   body.theater .controls { margin-top: 10px; }
@@ -1049,8 +1052,19 @@ body.theater .now-label { align-self: center; }
 body.theater h1 {
   font-size: clamp(30px, 4.4vw, 50px); line-height: 1.15; text-align: center;
   width: 100%; max-width: 100%; min-width: 0;
-  white-space: normal; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: nowrap; overflow: hidden; text-overflow: clip;
+  height: 1.3em;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+body.theater h1:has(> #trackTitleInner.title-scroll) { text-align: left; }
+body.theater #trackTitleInner { display: inline-block; white-space: nowrap; }
+#trackTitleInner.title-scroll { animation: theaterTitleScrollX linear infinite; animation-delay: 1s; will-change: transform; }
+#trackTitleInner.title-scroll::after { content: attr(data-text); margin-left: 2.5em; }
+body.reduced-motion #trackTitleInner.title-scroll { animation: none; }
+@keyframes theaterTitleScrollX {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(calc(-1 * var(--title-scroll-dist, 0px))); }
 }
 body.theater .artist, body.theater .album {
   text-align: center; width: 100%; max-width: 100%; min-width: 0; overflow-wrap: anywhere;
@@ -1069,6 +1083,11 @@ body.light.theater.viz-on #vizCanvas { opacity: calc(.62 * var(--viz-alpha, .8))
 body.closing.theater.viz-on #vizCanvas,
 body.light.closing.theater.viz-on #vizCanvas { opacity: 0; transition: opacity .16s ease; }
 body.theater #ambientTime { font-size: 36px; }
+@media (max-height: 760px) {
+  body.theater .seek-row { margin-top: 10px; }
+  body.theater .controls { margin-top: 10px; }
+  body.theater .view-actions { margin-top: 10px; }
+}
 #theaterBtn.active { background: rgba(var(--accent-rgb), .20); color: rgb(var(--accent-rgb)); }
 
 /* Search top result: artwork left, text center, actions right. */

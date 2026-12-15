@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const els = {
-  title: $('trackTitle'), artist: $('trackArtist'), album: $('trackAlbum'),
+  title: $('trackTitle'), titleInner: $('trackTitleInner'), artist: $('trackArtist'), album: $('trackAlbum'),
   art: $('art'), artFrame: $('artFrame'), artStage: $('artStage'),
   playBtn: $('playBtn'),
   seek: $('seek'), curTime: $('curTime'), durTime: $('durTime'),
@@ -519,6 +519,22 @@ function setRepeatMode(btn, label) {
   btn.classList.toggle('rep-all', mode === 'all');
   btn.title = mode === 'one' ? '1曲リピート' : mode === 'all' ? 'すべてリピート' : 'リピート';
 }
+function repeatModeOf(btn) {
+  if (!btn) return 'off';
+  if (btn.classList.contains('rep-one')) return 'one';
+  if (btn.classList.contains('rep-all')) return 'all';
+  return 'off';
+}
+// Optimistic repeat: advance the UI immediately, then let the next
+// real state packet confirm (or correct) it.
+function cycleRepeatOptimistic() {
+  const cur = repeatModeOf(els.repeatBtn);
+  const next = cur === 'off' ? 'all' : cur === 'all' ? 'one' : 'off';
+  const label = next === 'one' ? 'Repeat one' : next === 'all' ? 'Repeat all' : 'Repeat off';
+  setRepeatMode(els.repeatBtn, label);
+  setRepeatMode(els.barRepeat, label);
+  window.lunar.repeat();
+}
 function applyLyricsSize(px) {
   const v = Math.max(12, Math.min(22, Number(px) || 15));
   document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
@@ -617,16 +633,19 @@ function toggleTheater(force) {
     if (!theaterCameFromExpanded) openExpanded();
     document.body.classList.toggle('theater', true);
     syncTheaterBtn();
+    requestAnimationFrame(updateTheaterTitleScroll);
     return;
   }
   if (wasOn && !theaterCameFromExpanded) {
     // Keep the theater layout during the close fade so the expanded
     // layout never flashes; closeExpanded removes both classes after.
     closeExpanded();
+    setTimeout(updateTheaterTitleScroll, 260);
     return;
   }
   document.body.classList.toggle('theater', false);
   syncTheaterBtn();
+  requestAnimationFrame(updateTheaterTitleScroll);
 }
 function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
@@ -651,6 +670,55 @@ function toggleExpanded() {
   if (document.body.classList.contains('expanded')) closeExpanded();
   else openExpanded();
 }
+function setTrackTitle(text) {
+  els.titleInner.textContent = text;
+  els.titleInner.dataset.text = text;
+  requestAnimationFrame(updateTheaterTitleScroll);
+}
+// Theater title is a single fixed-height line; titles wider than
+// the box marquee horizontally instead of changing layout.
+function updateTheaterTitleScroll() {
+  const inner = els.titleInner;
+  if (!inner || !els.title) return;
+  const clear = () => {
+    inner.classList.remove('title-scroll');
+    inner.style.removeProperty('--title-scroll-dist');
+    inner.style.animationDuration = '';
+    inner.removeAttribute('aria-hidden');
+    els.title.removeAttribute('aria-label');
+    delete inner.dataset.titleScrollDist;
+    delete inner.dataset.titleScrollText;
+  };
+  const text = inner.dataset.text || inner.textContent;
+  inner.dataset.text = text;
+  if (!document.body.classList.contains('theater') || reduceMotionSetting) { clear(); return; }
+  const boxW = els.title.clientWidth;
+  // The scrolling copy is duplicated via ::after (data-text), so the
+  // loop distance is one copy plus the gap between copies: at the loop
+  // point the second copy sits exactly where the first started.
+  const gapPx = (parseFloat(getComputedStyle(inner).fontSize) || 16) * 2.5;
+  const copyW = inner.classList.contains('title-scroll')
+    ? (inner.scrollWidth - gapPx) / 2
+    : inner.scrollWidth;
+  if (!boxW || copyW - boxW - 2 <= 4) { clear(); return; }
+  const loopDist = copyW + gapPx;
+  // State packets repeat the same title frequently; don't restart
+  // the marquee for an unchanged title/box combination.
+  const distKey = String(Math.round(loopDist));
+  if (inner.classList.contains('title-scroll')
+      && inner.dataset.titleScrollDist === distKey
+      && inner.dataset.titleScrollText === text) return;
+  inner.classList.remove('title-scroll');
+  void inner.offsetWidth;
+  inner.style.setProperty('--title-scroll-dist', loopDist + 'px');
+  inner.style.animationDuration = Math.max(7, loopDist / 42) + 's';
+  inner.dataset.titleScrollDist = distKey;
+  inner.dataset.titleScrollText = text;
+  inner.setAttribute('aria-hidden', 'true');
+  els.title.setAttribute('aria-label', text);
+  inner.classList.add('title-scroll');
+}
+window.addEventListener('resize', () => requestAnimationFrame(updateTheaterTitleScroll));
 function setView(name) {
   if (name === 'player') { openExpanded(); return; }
   closeExpanded();
@@ -774,7 +842,7 @@ function optimisticPlay(item) {
   currentTrackKind = pendingOptimisticKind;
   document.body.classList.toggle('video-track', pendingOptimisticKind === 'video');
   const artistText = (item.subtitle || '').split(' • ')[0] || item.artist || '';
-  if (item.title) { els.miniTitle.textContent = item.title; els.title.textContent = item.title; }
+  if (item.title) { els.miniTitle.textContent = item.title; setTrackTitle(item.title); }
   if (artistText) { els.miniArtist.textContent = artistText; els.artist.textContent = artistText; }
   els.album.textContent = item.album || '';
   els.seek.value = 0;
@@ -2926,7 +2994,7 @@ window.lunar.onState((s) => {
   const staleForPending = !!pendingOptimisticId && s.videoId !== pendingOptimisticId;
   if (!els.nextUp.hidden && nextUpFromId && s.videoId && s.videoId !== nextUpFromId) hideNextUp();
   else if (!els.nextUp.hidden && s.duration && s.currentTime < s.duration - 12) hideNextUp();
-  if (s.title && !staleForPending) { els.title.textContent = s.title; els.miniTitle.textContent = s.title; currentTitleText = s.title; }
+  if (s.title && !staleForPending) { setTrackTitle(s.title); els.miniTitle.textContent = s.title; currentTitleText = s.title; }
   if (s.artist && !staleForPending) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
   if (!staleForPending) {
     currentTimeSec = s.currentTime || 0;
@@ -3280,7 +3348,7 @@ document.addEventListener('keydown', (e) => {
   if (document.body.classList.contains('expanded')) closeExpanded();
 });
 els.barShuffle.addEventListener('click', () => window.lunar.shuffle());
-els.barRepeat.addEventListener('click', () => window.lunar.repeat());
+els.barRepeat.addEventListener('click', () => cycleRepeatOptimistic());
 els.barQueue.addEventListener('click', () => els.queueBtn.click());
 els.barLyrics.addEventListener('click', () => els.lyricsBtn.click());
 els.barVolume.addEventListener('input', () => {
@@ -3328,7 +3396,7 @@ els.searchNavBtn.addEventListener('click', () => {
 $('nextBtn').addEventListener('click', () => playNextAction());
 $('prevBtn').addEventListener('click', () => prevAction());
 els.shuffleBtn.addEventListener('click', () => window.lunar.shuffle());
-els.repeatBtn.addEventListener('click', () => window.lunar.repeat());
+els.repeatBtn.addEventListener('click', () => cycleRepeatOptimistic());
 els.volume.addEventListener('input', () => {
   els.barVolume.value = els.volume.value;
   window.lunar.volume(els.volume.value / 100);
