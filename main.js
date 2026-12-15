@@ -269,7 +269,7 @@ function guestInstallVisualizer() {
     if (!g || !g.an) { window.__lunarViz = null; return; }
     var d = new Uint8Array(g.an.frequencyBinCount);
     g.an.getByteFrequencyData(d);
-    var bands = [];
+    var raw = [];
     var n = 16;
     for (var i = 0; i < n; i++) {
       var lo = Math.floor(Math.pow(i + 1, 1.7));
@@ -277,8 +277,18 @@ function guestInstallVisualizer() {
       var sum = 0;
       var c = 0;
       for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
-      bands.push(c ? Math.round((sum / c) / 255 * 100) / 100 : 0);
+      raw.push(c ? (sum / c) / 255 : 0);
     }
+    // Rolling-peak normalization: mastered audio pegs the analyser bins,
+    // which would leave the visualizer static. Normalize per band against
+    // a decaying peak so quiet/loud passages stay distinguishable.
+    var peaks = window.__lunarVizPeaks || (window.__lunarVizPeaks = []);
+    var bands = raw.map(function (v, idx) {
+      var p = Math.max((peaks[idx] || 0) * 0.985, v, 0.12);
+      peaks[idx] = p;
+      var norm = p > 0 ? v / p : 0;
+      return Math.round(Math.pow(norm, 1.35) * 100) / 100;
+    });
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
   requestAnimationFrame(tick);

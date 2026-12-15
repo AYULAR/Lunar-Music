@@ -154,10 +154,14 @@ function setVizVars(bass, level) {
 }
 function vizLoop() {
   vizRaf = requestAnimationFrame(vizLoop);
-  const k = 0.35;
+  const k = 0.5;
   vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
   vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
   setVizVars(vizCurrent.bass, vizCurrent.level);
+  if (document.body.classList.contains('expanded')) {
+    sizeVizCanvas();
+    drawVizCanvas();
+  }
 }
 function syncVizState() {
   const on = visualizerSetting && !reduceMotionSetting;
@@ -181,7 +185,61 @@ window.lunar.onVisualizer((lv) => {
   const bands = lv.bands || [];
   vizTarget.bass = bands[0] || 0;
   vizTarget.level = bands.reduce((a, b) => a + b, 0) / Math.max(1, bands.length);
+  vizTarget.bands = bands;
 });
+const vizCanvas = document.getElementById('vizCanvas');
+const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
+let vizBandCurrent = new Array(48).fill(0);
+let vizCanvasW = 0;
+let vizCanvasH = 0;
+function sizeVizCanvas() {
+  if (!vizCanvas) return;
+  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+  vizCanvasW = Math.floor(window.innerWidth * dpr);
+  vizCanvasH = Math.floor(window.innerHeight * dpr);
+  if (vizCanvas.width !== vizCanvasW || vizCanvas.height !== vizCanvasH) {
+    vizCanvas.width = vizCanvasW;
+    vizCanvas.height = vizCanvasH;
+  }
+}
+window.addEventListener('resize', sizeVizCanvas);
+function drawVizCanvas() {
+  if (!vizCtx || !vizCanvasW) return;
+  const bands = vizTarget.bands || [];
+  const bars = vizBandCurrent.length;
+  for (let i = 0; i < bars; i++) {
+    const bi = Math.min(15, Math.floor(Math.pow(i / (bars - 1), 1.6) * 16));
+    const target = bands[bi] || 0;
+    vizBandCurrent[i] += (target - vizBandCurrent[i]) * 0.45;
+  }
+  const rgb = document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250';
+  const ctx = vizCtx;
+  ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
+  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+  const sideEl = document.getElementById('sidebar');
+  const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
+  const availW = Math.max(0, vizCanvasW - left);
+  const gap = Math.max(2, availW * 0.008);
+  const bw = (availW - gap * (bars + 1)) / bars;
+  const maxH = vizCanvasH * 0.26;
+  const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
+  grad.addColorStop(0, `rgba(${rgb}, .5)`);
+  grad.addColorStop(0.55, `rgba(${rgb}, .16)`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = grad;
+  for (let i = 0; i < bars; i++) {
+    const h = Math.max(2, vizBandCurrent[i] * maxH);
+    const x = left + gap + i * (bw + gap);
+    const y = vizCanvasH - h;
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, bw, h, Math.min(bw / 2, 6));
+      ctx.fill();
+    } else {
+      ctx.fillRect(x, y, bw, h);
+    }
+  }
+}
 function setRepeatMode(btn, label) {
   if (!btn) return;
   const text = label || '';

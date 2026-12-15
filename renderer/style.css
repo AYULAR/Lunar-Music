@@ -149,11 +149,17 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .art-glow {
   position: absolute; inset: 8% -4% -4% 8%;
   background: radial-gradient(closest-side, rgba(var(--accent-rgb), .55), transparent 72%);
-  filter: blur(28px) brightness(calc(1 + var(--viz-bass, 0) * .55));
+  filter: blur(28px) brightness(calc(1 + var(--viz-bass, 0) * 1.1));
   transition: background 1s ease;
-  transform: scale(calc(1 + var(--viz-bass, 0) * .1));
+  transform: scale(calc(1 + var(--viz-bass, 0) * .18));
 }
-body.viz-on.has-art #jacketBlur { opacity: calc(.55 + var(--viz-level, 0) * .35); }
+body.viz-on.has-art #jacketBlur { opacity: calc(.5 + var(--viz-level, 0) * .45); }
+#vizCanvas {
+  position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
+  pointer-events: none; opacity: 0; transition: opacity .6s ease;
+}
+body.expanded.viz-on #vizCanvas { opacity: .22; }
+body.light.expanded.viz-on #vizCanvas { opacity: .15; }
 #sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
