@@ -8,7 +8,15 @@ files:
   - package.json
 directories:
   output: release
+extraResources:
+  - from: build-resources/yt-dlp
+    to: yt-dlp
+    filter:
+      - "*.exe"
+      - "yt-dlp"
+      - "ffmpeg"
 win:
+  icon: build/icon.ico
   target:
     - nsis
     - portable
@@ -18,6 +26,12 @@ mac:
 linux:
   target:
     - AppImage
-# NOTE: for friend distribution, bundle per-platform yt-dlp + ffmpeg binaries
-# under resources/yt-dlp/<platform>-<arch>/ and add them as extraResources here.
-# See README "Roadmap".
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Lunar Music
+# Bundled download binaries live in build-resources/yt-dlp/ (yt-dlp[.exe] +
+# ffmpeg[.exe]); they are fetched by hand (see README "Windows distribution")
+# and intentionally not committed to git.

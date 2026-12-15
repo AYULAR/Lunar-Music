@@ -145,6 +145,40 @@ or building a melody database for the whole catalog, so it is not
 implemented. A recording button wired to a recognition API could be
 added later as an experiment, with the caveat above.
 
+## Windows distribution
+
+A portable single-file build works on a friend's Windows PC with no
+install and no prerequisites (Electron, yt-dlp and ffmpeg are bundled):
+
+```sh
+# fetch bundled download binaries (once; not committed to git)
+mkdir -p build-resources/yt-dlp
+curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe \
+  -o build-resources/yt-dlp/yt-dlp.exe
+curl -L https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip \
+  -o /tmp/ffmpeg.zip
+python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/ffmpeg.zip'); \
+  n=[x for x in z.namelist() if x.endswith('/bin/ffmpeg.exe')][0]; \
+  open('build-resources/yt-dlp/ffmpeg.exe','wb').write(z.read(n))"
+
+npx electron-builder --win portable --x64   # -> release/Lunar Music 0.1.0.exe
+# or an NSIS installer instead:
+npx electron-builder --win nsis --x64
+```
+
+Notes for whoever receives the exe:
+
+- It is unsigned, so Windows SmartScreen shows "Windows protected your
+  PC" — choose **More info → Run anyway**.
+- First launch opens the official YouTube Music page in Browse mode;
+  sign in there once (session persists in the app's profile folder).
+- Downloads save under the user's Music folder (`LunarMusic`) by default.
+- The portable build extracts itself to a temp folder on each launch;
+  settings/history live in `%APPDATA%\lunar-music`.
+
+Cross-built on Linux here and smoke-tested under Wine (guest page loads,
+UI renders); not tested on a real Windows machine yet.
+
 ## Architecture
 
 - `main.js` — Electron main process. Owns the window, a hidden
@@ -159,9 +193,6 @@ talks to the IPC surface in `preload.js`.
 
 ## Roadmap
 
-- Bundle per-platform `yt-dlp` + `ffmpeg` binaries (Windows friends cannot
-  be assumed to have them on PATH) via `extraResources` in
-  `electron-builder.yml`.
-- Custom search/library UI (InnerTube), lyrics, queue, themes.
-- Polish pass on visuals using existing apps as references.
+- Per-platform bundled binaries + Windows portable/NSIS builds: done
+  (see "Windows distribution"); macOS/Linux packaging untested.
 - Code signing / notarization if distribution ever needs it.

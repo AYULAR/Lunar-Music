@@ -2583,9 +2583,12 @@ async function downloadById(id) {
     '--embed-metadata', '--embed-thumbnail', '--restrict-filenames',
     '-o', template, url
   ];
+  const ytDlpBin = ytDlpPath();
+  const ffmpegExe = path.join(path.dirname(ytDlpBin), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+  if (fs.existsSync(ffmpegExe)) args.unshift('--ffmpeg-location', path.dirname(ffmpegExe));
   try {
     await new Promise((resolve, reject) => {
-      const proc = spawn(ytDlpPath(), args, { windowsHide: true });
+      const proc = spawn(ytDlpBin, args, { windowsHide: true });
       let tail = '';
       const onData = (buf) => {
         const text = buf.toString();
