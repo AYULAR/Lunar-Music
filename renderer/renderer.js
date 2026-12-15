@@ -152,6 +152,7 @@ let vizBarCount = 64;
 let vizSensitivity = 1.15;
 let vizResponse = 65;
 let vizContrast = 1.15;
+let vizCeiling = 1.0;
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
@@ -208,10 +209,11 @@ function applyVizBars(w, h, count) {
 }
 function applyVizParams(st) {
   if (!st) return;
-  const s = Number(st.vizSensitivity), r = Number(st.vizResponse), c = Number(st.vizContrast);
+  const s = Number(st.vizSensitivity), r = Number(st.vizResponse), c = Number(st.vizContrast), ce = Number(st.vizCeiling);
   if (Number.isFinite(s)) vizSensitivity = Math.max(0.3, Math.min(3, s));
   if (Number.isFinite(r)) vizResponse = Math.max(0, Math.min(100, r));
   if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
+  if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(2.5, ce));
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -262,6 +264,37 @@ function sizeVizCanvas() {
   }
 }
 window.addEventListener('resize', sizeVizCanvas);
+function rgbToHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : (l > 0.5 ? d / (2 - max - min) : d / (max + min));
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, s, l];
+}
+function hslToRgb(h, s, l) {
+  h = (((h % 360) + 360) % 360) / 360;
+  if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (t) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
+}
 function drawVizCanvas(dtMs) {
   if (!vizCtx || !vizCanvasW) return;
   const dt = dtMs || 16;
@@ -274,10 +307,10 @@ function drawVizCanvas(dtMs) {
   {
     const fps = Math.max(1, 1000 / Math.max(1, dt));
     const framerateMod = 66 / fps;
-    const nr = 0.9 - 0.3 * resp;
-    const gravityMod = Math.pow(framerateMod, 2.5) * 2 / nr;
+    const nr = 0.77;
+    const gravityMod = Math.pow(framerateMod, 2.5) * 2 / nr * (0.6 + 1.2 * resp);
     const integralMod = Math.pow(framerateMod, 0.1);
-    const clipLevel = 0.75 + 0.35 * vizSensitivity;
+    const clipLevel = (0.75 + 0.35 * vizSensitivity) * vizCeiling;
     let s0 = null, s1 = null, t = 1, span = 1;
     if (vizSamples.length) {
       s1 = vizSamples[vizSamples.length - 1];
@@ -304,7 +337,7 @@ function drawVizCanvas(dtMs) {
       out = vizMem[i] * nr / integralMod + out;
       vizMem[i] = out;
       if (out > clipLevel) overshoot = true;
-      const clipped = Math.min(1, out);
+      const clipped = Math.min(vizCeiling, out);
       vizBandCurrent[i] = clipped;
       levelSum += clipped;
       if (i < 4) bassSum += clipped;
@@ -317,8 +350,8 @@ function drawVizCanvas(dtMs) {
     }
     vizAutosens = Math.max(0.02, Math.min(30, vizAutosens));
     vizSmooth.set(vizBandCurrent);
-    vizTarget.bass = bassSum / 4;
-    vizTarget.level = levelSum / VIZ_BANDS;
+    vizTarget.bass = Math.min(1, bassSum / 4);
+    vizTarget.level = Math.min(1, levelSum / VIZ_BANDS);
   }
   vizGhosts.push(Float32Array.from(vizSmooth));
   if (vizGhosts.length > 12) vizGhosts.shift();
@@ -340,13 +373,14 @@ function drawVizCanvas(dtMs) {
   const slot = availW / bars;
   const bw = Math.max(2, slot * vizBarWidthRatio);
   const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
-  const shade = (f) => partsRgb.map((c) => Math.max(0, Math.min(255, Math.round(c * f))));
-  const tint = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
-  const gBot = shade(0.62), gTop = tint(0.35);
+  const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
+  const gBot = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
+  const gMid = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
+  const gTop = hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
   const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, .85)`);
-  grad.addColorStop(0.55, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, .5)`);
-  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .35)`);
+  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, .9)`);
+  grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, .6)`);
+  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .45)`);
   ctx.fillStyle = grad;
   for (let i = 0; i < bars; i++) {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
@@ -354,20 +388,23 @@ function drawVizCanvas(dtMs) {
     const loI = Math.floor(pos);
     const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
     const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    const v = Math.min(1, Math.max(0, bandV) + breathe * idle);
+    const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
     const y = vizCanvasH - h;
     // Bars penetrate through the bottom edge: extending the rect below
     // the canvas puts the rounded bottom corners off-screen, so only
     // the rounded tops are visible.
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, bw, h + bw, Math.min(bw / 2, 6 * dpr));
-      ctx.fill();
-    } else {
-      ctx.fillRect(x, y, bw, h + bw);
-    }
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, bw, h + bw, Math.min(bw / 2, 6 * dpr));
+    else ctx.rect(x, y, bw, h + bw);
+    ctx.fill();
+    // Frequency hue ramp: tint toward a hue-rotated accent across the
+    // spectrum (bass near accent, treble shifted) for richer color.
+    const tintRgb = hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, Math.min(1, Math.max(baseSat * 1.2, 0.55)), 0.55);
+    ctx.fillStyle = `rgba(${tintRgb[0]}, ${tintRgb[1]}, ${tintRgb[2]}, .28)`;
+    ctx.fill();
+    ctx.fillStyle = grad;
   }
   // Slow drifting dust motes (ambient second-screen feel), dt-based so
   // their speed no longer depends on the frame rate.
@@ -1534,9 +1571,9 @@ function renderSettingsPage() {
   toggle(viz, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
   const vizPresetRow = row(viz, 'プリセット');
   const VIZ_PRESETS = {
-    calm: { label: '落ち着いた', vizSensitivity: 1.0, vizResponse: 25, vizContrast: 1.05 },
-    standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15 },
-    aggressive: { label: '激しい (cava)', vizSensitivity: 1.9, vizResponse: 92, vizContrast: 1.35 }
+    calm: { label: '落ち着いた', vizSensitivity: 0.85, vizResponse: 25, vizContrast: 1.05, vizCeiling: 0.85 },
+    standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0 },
+    aggressive: { label: '激しい (cava)', vizSensitivity: 2.2, vizResponse: 92, vizContrast: 1.05, vizCeiling: 1.35 }
   };
   for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
     const b = document.createElement('button');
@@ -1549,6 +1586,8 @@ function renderSettingsPage() {
       st.vizPreset = key;
       save({ ...patch, vizPreset: key });
       applyVizParams(st);
+      vizAutosens = 1;
+      vizSensInit = true;
       renderSettingsPage();
     });
     vizPresetRow.appendChild(b);
@@ -1558,6 +1597,7 @@ function renderSettingsPage() {
   slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
+  slider(viz, '上限', 0.5, 1.8, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); save({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
   slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; save({ vizBarHeight: v }); applyVizBars(st.vizBarWidth, v); });
   slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; save({ vizBarWidth: v }); applyVizBars(v, st.vizBarHeight); });
   const countRow = row(viz, 'バンド数');
