@@ -16,7 +16,7 @@ const els = {
   searchView: $('searchView'), searchList: $('searchList'),
   searchStatus: $('searchStatus'), searchTitle: $('searchTitle'),
   filterChips: $('filterChips'),
-  pageView: $('pageView'), pageBack: $('pageBack'), pageStatus: $('pageStatus'),
+  pageView: $('pageView'), pageStatus: $('pageStatus'),
   pageThumb: $('pageThumb'), pageTitle: $('pageTitle'), pageSubtitle: $('pageSubtitle'), pageDescription: $('pageDescription'),
   pagePlayAll: $('pagePlayAll'), pageShuffle: $('pageShuffle'), pageSections: $('pageSections'),
   pageHero: $('pageHero'), libraryChips: $('libraryChips'),
@@ -1665,7 +1665,6 @@ function renderLibraryFilter(kind, restore) {
 }
 function renderPage(page) {
   setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'settings' ? 'settings' : '');
-  els.pageBack.style.visibility = ['home', 'library', 'history', 'settings'].includes(page.kind) ? 'hidden' : 'visible';
   els.pageHero.classList.toggle('artist-hero', page.kind === 'artist');
   els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'settings'].includes(page.kind));
   els.pageTitle.textContent = page.kind === 'home' ? greeting() : (page.title || '');
@@ -1792,8 +1791,6 @@ async function openPage(title, factory, opts = {}) {
   if (opts.push !== false) pushCurrentNav();
   currentNav = { type: 'page', kind: opts.kind || '', id: opts.id || '', title };
   setView('page');
-  const isRoot = ['home', 'library', 'history', 'settings'].includes(opts.kind);
-  els.pageBack.style.visibility = isRoot ? 'hidden' : 'visible';
   els.pageTitle.textContent = title;
   els.pageSubtitle.textContent = '';
   els.pageDescription.hidden = true;
@@ -1802,6 +1799,7 @@ async function openPage(title, factory, opts = {}) {
   els.pagePlayAll.hidden = true;
   els.pageShuffle.hidden = true;
   els.pageManageBtn.hidden = true;
+  els.pageSaveBtn.hidden = true;
   els.libraryChips.hidden = true;
   els.homeExtras.hidden = true;
   stopHomeMore();
@@ -2156,7 +2154,6 @@ els.filterChips.addEventListener('click', (e) => {
   if (!chip || !lastQuery) return;
   doSearch(lastQuery, chip.dataset.filter);
 });
-els.pageBack.addEventListener('click', backView);
 els.navBack.addEventListener('click', backView);
 els.navForward.addEventListener('click', forwardView);
 els.mediaToggle.addEventListener('click', (e) => {
