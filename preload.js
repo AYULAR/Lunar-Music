@@ -19,7 +19,6 @@ contextBridge.exposeInMainWorld('lunar', {
   openAlbum: (id) => ipcRenderer.invoke('open-album', id),
   openPlaylist: (id) => ipcRenderer.invoke('open-playlist', id),
   getHome: () => ipcRenderer.invoke('get-home'),
-  getHomeFilter: (label) => ipcRenderer.invoke('get-home-filter', label),
   getHomeMore: () => ipcRenderer.invoke('get-home-more'),
   getQueue: (id) => ipcRenderer.invoke('get-queue', id),
   getLyrics: (id, title, artist, duration) => ipcRenderer.invoke('get-lyrics', id, title, artist, duration),

@@ -20,7 +20,7 @@ const els = {
   pageThumb: $('pageThumb'), pageTitle: $('pageTitle'), pageSubtitle: $('pageSubtitle'), pageDescription: $('pageDescription'),
   pagePlayAll: $('pagePlayAll'), pageShuffle: $('pageShuffle'), pageSections: $('pageSections'),
   pageHero: $('pageHero'), libraryChips: $('libraryChips'),
-  homeExtras: $('homeExtras'), quickPicks: $('quickPicks'), homeChips: $('homeChips'),
+  homeExtras: $('homeExtras'), quickPicks: $('quickPicks'),
   sidePanel: $('sidePanel'), sidePanelTitle: $('sidePanelTitle'), sidePanelClose: $('sidePanelClose'),
   sidePanelStatus: $('sidePanelStatus'), sidePanelBody: $('sidePanelBody'),
   contextMenu: $('contextMenu'), searchSuggest: $('searchSuggest'), searchInput: $('searchInput'),
@@ -1342,7 +1342,7 @@ function setupHomeMore(page) {
           homeSeenSectionKeys.add(k);
           return true;
         });
-        if (fresh.length) renderSections(els.pageSections, fresh, { cards: true, twoCol: true, append: true });
+        if (fresh.length) renderSections(els.pageSections, fresh, { cards: true, twoCol: true, grid: true, append: true });
         homeHasMore = !!res.hasMore;
       } else {
         homeHasMore = false;
@@ -1661,25 +1661,8 @@ function renderPage(page) {
     renderSettingsPage();
     return;
   }
-  els.homeExtras.hidden = !(page.kind === 'home' && !page.activeFilter);
-  if (page.kind !== 'home') els.homeChips.hidden = true;
+  els.homeExtras.hidden = page.kind !== 'home';
   if (page.kind === 'home') {
-    // Feed filter chips (公式ホームのチップ相当)
-    const filters = page.filters || [];
-    els.homeChips.hidden = filters.length < 2;
-    els.homeChips.textContent = '';
-    filters.forEach((label, idx) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'chip' + (((!page.activeFilter && idx === 0) || label === page.activeFilter) ? ' active' : '');
-      b.textContent = label;
-      b.addEventListener('click', () => {
-        if ((!page.activeFilter && idx === 0) || label === page.activeFilter) return;
-        if (idx === 0) openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
-        else openPage(greeting(), () => window.lunar.getHomeFilter(label), { kind: 'home', push: false });
-      });
-      els.homeChips.appendChild(b);
-    });
     const picks = page.quickPicks && page.quickPicks.length
       ? page.quickPicks
       : (page.sections || []).flatMap((s) => s.items || []).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 6);
@@ -1720,7 +1703,7 @@ function renderPage(page) {
       const overlap = secItems.filter((i) => pickIds.has(i.id)).length;
       if (secItems.length && overlap >= Math.max(3, secItems.length / 2)) sections.splice(firstSongsIdx, 1);
     }
-    renderSections(els.pageSections, sections, { cards: true, twoCol: true });
+    renderSections(els.pageSections, sections, { cards: true, twoCol: true, grid: true });
     setupHomeMore(page);
     restorePageScroll();
     return;
@@ -1775,7 +1758,6 @@ async function openPage(title, factory, opts = {}) {
   els.pageManageBtn.hidden = true;
   els.libraryChips.hidden = true;
   els.homeExtras.hidden = true;
-  els.homeChips.hidden = true;
   stopHomeMore();
   els.pageHero.classList.remove('artist-hero');
   els.pageHero.classList.remove('root-hero');
