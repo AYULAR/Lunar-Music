@@ -2264,6 +2264,7 @@ function attachQueueDrag(row, fromIndex, wrap) {
   row.classList.add('queue-draggable');
   row.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest && e.target.closest('button')) return;
     // Read the index fresh from the dataset: in-place moves update it
     // without a re-render, so the captured index can go stale.
     const dragFrom = Number(row.dataset.cidx);
