@@ -231,7 +231,6 @@ let vizBandCurrent = new Float32Array(VIZ_BANDS);
 let vizSmooth = new Float32Array(VIZ_BANDS);
 let vizSmoothTmp = new Float32Array(VIZ_BANDS);
 let vizGhosts = [];
-let vizPeaks = new Float32Array(64);
 let vizParticles = [];
 let vizCanvasW = 0;
 let vizCanvasH = 0;
@@ -305,10 +304,6 @@ function drawVizCanvas(dtMs) {
   grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, .85)`);
   grad.addColorStop(0.55, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, .5)`);
   grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .35)`);
-  const capC = tint(0.6);
-  const capStyle = `rgba(${capC[0]}, ${capC[1]}, ${capC[2]}, .5)`;
-  const capH = Math.max(2, bw * 0.22);
-  const peakDecay = Math.exp(-dt / 1100);
   ctx.fillStyle = grad;
   let prevV = 0;
   for (let i = 0; i < bars; i++) {
@@ -321,7 +316,6 @@ function drawVizCanvas(dtMs) {
     // falling off a cliff at the right edge.
     const v = Math.max(Math.pow(Math.min(1, Math.max(0, bandV) + breathe * idle), 1.05), prevV * 0.72);
     prevV = v;
-    vizPeaks[i] = Math.max(v, vizPeaks[i] * peakDecay);
     const h = Math.max(2, v * maxH);
     const x = left + i * slot + (slot - bw) / 2;
     const y = vizCanvasH - h;
@@ -335,10 +329,6 @@ function drawVizCanvas(dtMs) {
     } else {
       ctx.fillRect(x, y, bw, h + bw);
     }
-    const py = vizCanvasH - vizPeaks[i] * maxH;
-    ctx.fillStyle = capStyle;
-    ctx.fillRect(x, py - capH - 2 * dpr, bw, capH);
-    ctx.fillStyle = grad;
   }
   // Slow drifting dust motes (ambient second-screen feel), dt-based so
   // their speed no longer depends on the frame rate.
@@ -2260,6 +2250,8 @@ function makeCurrentQueueRow(item) {
 let queueFlashId = '';
 let queueScrollToCurrentPending = false;
 let lastQueueSig = '';
+let queueDragActive = false;
+let queueRerenderPending = false;
 function attachQueueDrag(row, fromIndex, wrap) {
   row.classList.add('queue-draggable');
   row.addEventListener('pointerdown', (e) => {
@@ -2269,6 +2261,8 @@ function attachQueueDrag(row, fromIndex, wrap) {
     // without a re-render, so the captured index can go stale.
     const dragFrom = Number(row.dataset.cidx);
     if (Number.isNaN(dragFrom)) return;
+    try { row.setPointerCapture(e.pointerId); } catch { /* not critical */ }
+    queueDragActive = true;
     const currentIdAtStart = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
     const startY = e.clientY;
     const rect0 = row.getBoundingClientRect();
@@ -2313,10 +2307,17 @@ function attachQueueDrag(row, fromIndex, wrap) {
       }
       if (!inserted) wrap.appendChild(placeholder);
     };
+    const flushPendingRerender = () => {
+      queueDragActive = false;
+      if (queueRerenderPending) {
+        queueRerenderPending = false;
+        renderQueuePanelContent();
+      }
+    };
     const onUp = async () => {
       cleanupListeners();
       setTimeout(() => document.removeEventListener('click', suppressClick, true), 80);
-      if (!dragging) return;
+      if (!dragging) { flushPendingRerender(); return; }
       let insertIdx = 0;
       for (const el of wrap.children) {
         if (el === placeholder) break;
@@ -2324,9 +2325,9 @@ function attachQueueDrag(row, fromIndex, wrap) {
       }
       const items = panelQueue.items.slice();
       const moved = items.splice(dragFrom, 1)[0];
-      if (!moved) { resetVisual(); return; }
+      if (!moved) { resetVisual(); flushPendingRerender(); return; }
       const finalIdx = Math.min(insertIdx, items.length);
-      if (finalIdx === dragFrom) { resetVisual(); return; }
+      if (finalIdx === dragFrom) { resetVisual(); flushPendingRerender(); return; }
       items.splice(finalIdx, 0, moved);
       const newIndex = currentIdAtStart ? items.findIndex((i) => i.id === currentIdAtStart) : panelQueue.index;
       // Commit in place: drop the dragged row where the placeholder is
@@ -2338,8 +2339,7 @@ function attachQueueDrag(row, fromIndex, wrap) {
       row.style.cssText = '';
       let pos = 0;
       for (const el of wrap.querySelectorAll('.search-row')) {
-        if (currentIdAtStart && el.dataset.vid === currentIdAtStart) delete el.dataset.cidx;
-        else el.dataset.cidx = String(pos);
+        el.dataset.cidx = String(pos);
         pos++;
       }
       try {
@@ -2347,13 +2347,15 @@ function attachQueueDrag(row, fromIndex, wrap) {
         row.classList.add('queue-flash');
         setTimeout(() => row.classList.remove('queue-flash'), 3200);
       } catch {
-        renderQueuePanelContent();
+        queueRerenderPending = true;
       }
+      flushPendingRerender();
     };
     const onCancel = () => {
       cleanupListeners();
       document.removeEventListener('click', suppressClick, true);
       if (dragging) resetVisual();
+      flushPendingRerender();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -2391,7 +2393,7 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
       row.classList.add('queue-flash');
       flashRow = row;
     }
-    if (customActive && i !== currentIndex) {
+    if (customActive) {
       row.dataset.cidx = String(i);
       row.title = 'ドラッグで並べ替え';
       attachQueueDrag(row, i, wrap);
@@ -2404,6 +2406,9 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   return { prevScroll, flashRow, currentRow };
 }
 async function renderQueuePanelContent() {
+  // A drag in progress owns the DOM; defer re-renders until it ends
+  // (replacing rows mid-drag is what made drags intermittently die).
+  if (queueDragActive) { queueRerenderPending = true; return; }
   const seq = ++panelSeq;
   const qs = await window.lunar.getCustomQueue().catch(() => null);
   if (qs && Array.isArray(qs.items)) panelQueue = qs;
