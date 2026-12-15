@@ -123,8 +123,8 @@ falls back to the home feed.
   selectable alternative instead; synced lyrics currently come from LRCLIB
   when available, with plain Innertube lyrics as fallback.
 
-The project folder is still named `aura-ytmusic` internally; the
-product name is Lunar Music. Verification launches use
+The project lives in `~/LunarMusic`; the product name is Lunar Music.
+Verification launches use
 `scripts/verify-launch.sh`, which registers a temporary Hyprland window
 rule so the window opens directly on workspace 5 (HDMI-A-1) without
 stealing focus, then reloads the config to drop the rule. There is no
