@@ -898,6 +898,7 @@ body.expanded .right-col { align-self: stretch; }
 body.expanded #playerDetails { display: flex !important; visibility: visible; justify-content: center; height: 100%; }
 body:not(.expanded) #playerDetails { display: none !important; }
 body.expanded #miniPlayer { display: none !important; }
+body.expanded #pageView .search-head { display: none; }
 /* Exit animation mirrors the entry viewIn/artwork rise. */
 body.closing #playerDetails { animation: playerDetailsOut .19s cubic-bezier(.4, 0, 1, 1) both; }
 body.closing .art-stage { animation: playerArtOut .19s cubic-bezier(.4, 0, 1, 1) both; }
