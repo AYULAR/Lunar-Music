@@ -1128,17 +1128,39 @@ body.light #splash {
 #splash.done .splash-inner { transform: translateY(-10px) scale(.985); filter: blur(2px); }
 .splash-moon {
   width: 118px; height: 118px;
-  filter: drop-shadow(0 0 26px rgba(242, 227, 187, .35));
-  animation: splashRise .9s var(--ease-out) both;
+  filter: drop-shadow(0 0 24px rgba(242, 227, 187, .28));
+  animation: splashRise .9s var(--ease-out) both, splashGlow 3.4s ease-in-out .9s infinite alternate;
 }
-body.light .splash-moon { filter: drop-shadow(0 0 22px rgba(var(--accent-rgb), .4)); }
-.splash-halo {
-  fill: none; stroke: rgba(var(--accent-rgb), .5); stroke-width: 1; stroke-dasharray: 2 5;
-  transform-origin: 60px 60px; animation: orbitSpin 26s linear infinite;
+body.light .splash-moon { filter: drop-shadow(0 0 22px rgba(var(--accent-rgb), .35)); }
+.splash-orbit-outer {
+  fill: none; stroke: rgba(var(--accent-rgb), .18); stroke-width: .75;
+}
+.splash-orbit-spin {
+  transform-origin: 60px 60px; animation: orbitSpin 18s linear infinite;
+}
+.splash-orbit {
+  fill: none; stroke: rgba(var(--accent-rgb), .55); stroke-width: 1;
+  stroke-dasharray: 148 141; stroke-linecap: round;
+}
+.splash-sat {
+  fill: rgb(var(--accent-rgb));
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), .9));
+}
+@keyframes splashGlow {
+  from { filter: drop-shadow(0 0 20px rgba(242, 227, 187, .22)); }
+  to { filter: drop-shadow(0 0 32px rgba(242, 227, 187, .42)); }
+}
+body.light .splash-moon { animation-name: splashRise, splashGlowLight; }
+@keyframes splashGlowLight {
+  from { filter: drop-shadow(0 0 18px rgba(var(--accent-rgb), .28)); }
+  to { filter: drop-shadow(0 0 28px rgba(var(--accent-rgb), .45)); }
 }
 .splash-brand {
-  display: flex; font-size: 34px; font-weight: 700; letter-spacing: .22em; padding-left: .22em;
-  color: var(--text);
+  display: flex; font-size: 34px; font-weight: 300; letter-spacing: .24em; padding-left: .24em;
+  background: linear-gradient(100deg, var(--text) 30%, rgba(var(--accent-rgb), .95) 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 .splash-brand span { opacity: 0; transform: translateY(10px); animation: splashLetter .7s var(--ease-out) forwards; }
 .splash-brand span:nth-child(1) { animation-delay: .15s; }
