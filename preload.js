@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('lunar', {
   setVideoBounds: (b) => ipcRenderer.send('video-bounds', b),
   minimize: () => ipcRenderer.send('win:minimize'),
   toggleMaximize: () => ipcRenderer.send('win:toggle-maximize'),
+  toggleFullscreen: () => ipcRenderer.send('win:toggle-fullscreen'),
   close: () => ipcRenderer.send('win:close'),
   onState: (cb) => ipcRenderer.on('player-state', (_e, s) => cb(s)),
   onVisualizer: (cb) => ipcRenderer.on('visualizer-levels', (_e, lv) => cb(lv)),

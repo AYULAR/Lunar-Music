@@ -1238,6 +1238,7 @@ function openShortcutsModal() {
     ['次の曲／前の曲', '<kbd>N</kbd><kbd>P</kbd>'],
     ['キューを開く', '<kbd>Q</kbd>'],
     ['シアターモード切替', '<kbd>F</kbd>'],
+    ['全画面表示切替', '<kbd>T</kbd>'],
     ['検索にフォーカス', '<kbd>/</kbd><kbd>Ctrl/⌘ K</kbd>'],
     ['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>'],
     ['マウスサイドボタン', '戻る／進む'],
@@ -3144,6 +3145,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'p') prevAction();
   else if (k === 'q') openQueuePanel();
   else if (k === 'f') toggleTheater();
+  else if (k === 't') window.lunar.toggleFullscreen();
   else if (e.key === '?') openShortcutsModal();
   else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
 });
