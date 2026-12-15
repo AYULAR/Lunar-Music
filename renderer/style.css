@@ -1062,6 +1062,12 @@ body.theater .view-actions { justify-content: center; }
 body.theater #playerDownloadBtn { margin-left: 0; }
 body.theater.viz-on #vizCanvas { opacity: calc(.5 * var(--viz-alpha, .8)); }
 body.light.theater.viz-on #vizCanvas { opacity: calc(.62 * var(--viz-alpha, .8)); }
+/* Exiting theater to browse goes through closeExpanded: fade the
+   visualizer out fast like a normal expanded close. Without this the
+   light theater rule wins the specificity tie over body.closing and
+   the bars linger over the browse view after returning. */
+body.closing.theater.viz-on #vizCanvas,
+body.light.closing.theater.viz-on #vizCanvas { opacity: 0; transition: opacity .16s ease; }
 body.theater #ambientTime { font-size: 36px; }
 #theaterBtn.active { background: rgba(var(--accent-rgb), .20); color: rgb(var(--accent-rgb)); }
 
