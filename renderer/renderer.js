@@ -2886,7 +2886,7 @@ function hideSplash() {
   setTimeout(() => { splashEl.remove(); }, 750);
 }
 if (splashEl) {
-  setTimeout(hideSplash, 1450);
+  setTimeout(hideSplash, 1100);
   splashEl.addEventListener('click', hideSplash);
   window.addEventListener('keydown', hideSplash, { once: true });
   // App setting (default on) replaces the OS media query for motion.

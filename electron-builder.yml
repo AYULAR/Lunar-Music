@@ -5,6 +5,7 @@ files:
   - main.js
   - preload.js
   - renderer/**
+  - build/icon.png
   - package.json
 directories:
   output: release

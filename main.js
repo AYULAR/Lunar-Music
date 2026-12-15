@@ -769,6 +769,7 @@ function createWindow() {
   });
   win.on('resize', relayout);
 
+  let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
   applyAdblock(sess);
 
@@ -808,6 +809,16 @@ function createWindow() {
       playbackRestored = true;
       restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
     }
+    // Warm home/library caches only after the guest page is up, delayed
+    // a few seconds so startup stays responsive (signed-out library
+    // warm is a no-op).
+    if (!cachesWarmed) {
+      cachesWarmed = true;
+      setTimeout(() => {
+        fetchHomePage().catch(() => {});
+        fetchLibraryPage().catch(() => {});
+      }, 4000);
+    }
     const testId = process.env.AURA_TEST_VIDEO_ID;
     if (testId && !testNavigated && /music\.youtube\.com\/?$/.test(guest.webContents.getURL())) {
       testNavigated = true;
@@ -819,12 +830,6 @@ function createWindow() {
   guest.webContents.loadURL(MUSIC_HOME);
   relayout();
   startPolling();
-  // Warm the home/library caches shortly after launch so first tab
-  // switches feel instant (signed-out library warm is a no-op).
-  setTimeout(() => {
-    fetchHomePage().catch(() => {});
-    fetchLibraryPage().catch(() => {});
-  }, 1200);
 }
 
 /* ------------------------------- IPC ------------------------------- */

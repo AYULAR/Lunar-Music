@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: portable
+            target: nsis
             yt_dlp_asset: yt-dlp.exe
             yt_dlp_name: yt-dlp.exe
           - os: ubuntu-latest
@@ -71,6 +71,14 @@ jobs:
 
       - name: Build (${{ matrix.target }})
         run: npx electron-builder --${{ matrix.os == 'windows-latest' && 'win' || matrix.os == 'macos-latest' && 'mac' || 'linux' }} ${{ matrix.target }} --x64
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Also ship the portable exe alongside the NSIS installer (the
+      # installer launches much faster; portable still needs no install).
+      - name: Build Windows portable too
+        if: matrix.os == 'windows-latest'
+        run: npx electron-builder --win portable --x64
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
