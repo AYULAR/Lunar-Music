@@ -2004,9 +2004,10 @@ ipcMain.handle('open-playlist', (_e, id) => withYt(async (yt) => {
         if (!added) break;
       }
     } catch { /* keep first page */ }
-    const info = headerInfo(playlist.header);
+    const editableHeader = playlist.header && playlist.header.type === 'MusicEditablePlaylistDetailHeader' ? playlist.header : null;
+    const info = headerInfo(editableHeader ? editableHeader.header : playlist.header);
     info.subtitle = [info.subtitle, `${tracks.length}曲`, trackTotal(tracks)].filter(Boolean).join(' • ');
-    return { ...info, kind: 'playlist', sections: [{ title: '収録曲', items: tracks }], playAll: tracks[0] ? { id: tracks[0].id, playlistId: String(id), title: tracks[0].title, subtitle: tracks[0].subtitle, thumbnail: tracks[0].thumbnail } : null };
+    return { ...info, kind: 'playlist', owned: editableHeader ? true : null, sections: [{ title: '収録曲', items: tracks }], playAll: tracks[0] ? { id: tracks[0].id, playlistId: String(id), title: tracks[0].title, subtitle: tracks[0].subtitle, thumbnail: tracks[0].thumbnail } : null };
   });
   return { page };
 }));
@@ -2328,6 +2329,75 @@ ipcMain.handle('playlist:delete', async (_e, playlistId) => {
       invalidatePlaylistCaches(playlistId);
       return { ok: true };
     });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+function guestTogglePlaylistLibrary(arg) {
+  var wantSaved = !!(arg && arg.wantSaved);
+  var want = wantSaved ? 'ライブラリに保存' : 'ライブラリから削除';
+  var alt = wantSaved ? 'ライブラリから削除' : 'ライブラリに保存';
+  return new Promise(function (resolve) {
+    var tries = 0;
+    var tick = function () {
+      var bs = Array.from(document.querySelectorAll('button, [role=button]'));
+      var b = bs.find(function (x) { return (x.getAttribute('aria-label') || '').includes(want); });
+      if (b) { b.click(); resolve({ ok: true }); return; }
+      var other = bs.find(function (x) { return (x.getAttribute('aria-label') || '').includes(alt); });
+      if (other) { resolve({ ok: true, already: true }); return; }
+      if (++tries > 50) { resolve({ ok: false, error: '保存ボタンが見つかりませんでした' }); return; }
+      setTimeout(tick, 300);
+    };
+    tick();
+  });
+}
+async function playlistLibraryToggle(auth, playlistId, add) {
+  void auth;
+  // Drive the official playlist page's own save/bookmark button inside
+  // the guest page. The like endpoint's toggle depends on per-session
+  // consistency tokens and proved unreliable from the API client
+  // (adds worked, removes silently no-oped).
+  if (!guestReady()) return { ok: false, error: 'プレイヤーが準備できていません' };
+  const bare = barePlaylistId(playlistId);
+  const prevUrl = guest.webContents.getURL();
+  const prevTime = lastState && lastState.currentTime ? lastState.currentTime : 0;
+  const wasPlaying = !!(lastState && !lastState.paused && !lastState.isAd);
+  let result = { ok: false, error: 'ライブラリへの追加に失敗しました' };
+  try {
+    await guest.webContents.loadURL(`https://music.youtube.com/playlist?list=${bare}`);
+    await new Promise((r) => setTimeout(r, 600));
+    result = (await runInGuest(guest, guestTogglePlaylistLibrary, { wantSaved: add })) || result;
+  } catch (err) {
+    result = { ok: false, error: err.message };
+  } finally {
+    if (prevUrl && prevUrl !== guest.webContents.getURL()) {
+      try {
+        await guest.webContents.loadURL(prevUrl);
+        await new Promise((r) => setTimeout(r, 800));
+        if (prevTime > 0) await runInGuest(guest, guestSeek, prevTime);
+        if (wasPlaying) await runInGuest(guest, guestPlay);
+      } catch { /* best-effort restore */ }
+    }
+  }
+  console.log(`[lunar] playlist library guest-toggle ${add ? 'add' : 'remove'} ${bare} -> ${result && result.ok ? 'ok' : (result && result.error) || 'failed'}`);
+  if (result && result.ok) {
+    invalidatePlaylistCaches(playlistId);
+    return { ok: true };
+  }
+  return { ok: false, error: (result && result.error) || 'ライブラリへの追加に失敗しました' };
+}
+ipcMain.handle('playlist:add-to-library', async (_e, playlistId) => {
+  try {
+    if (!playlistId) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist((auth) => playlistLibraryToggle(auth, playlistId, true));
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:remove-from-library', async (_e, playlistId) => {
+  try {
+    if (!playlistId) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist((auth) => playlistLibraryToggle(auth, playlistId, false));
   } catch (err) {
     return { ok: false, error: err.message };
   }

@@ -34,7 +34,7 @@ const els = {
   navBack: $('navBack'), navForward: $('navForward'),
   sidebarPlaylists: $('sidebarPlaylists'), sidebarPlaylistItems: $('sidebarPlaylistItems'),
   modalOverlay: $('modalOverlay'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalClose: $('modalClose'),
-  pageManageBtn: $('pageManageBtn'), newPlaylistBtn: $('newPlaylistBtn'), sidebarNewPlaylistBtn: $('sidebarNewPlaylistBtn'),
+  pageManageBtn: $('pageManageBtn'), pageSaveBtn: $('pageSaveBtn'), newPlaylistBtn: $('newPlaylistBtn'), sidebarNewPlaylistBtn: $('sidebarNewPlaylistBtn'),
   mediaToggle: $('mediaToggle'),
   searchNavBtn: $('searchNavBtn'),
   stars: $('stars')
@@ -752,7 +752,11 @@ function openContextMenu(item, anchor, pos) {
   if (artistId) add('アーティストへ移動', () => openItem({ kind: 'artist', id: artistId }));
   const albumId = item.kind === 'album' ? item.id : item.albumId;
   if (albumId) add('アルバムへ移動', () => openItem({ kind: 'album', id: albumId }));
-  if (item.kind === 'playlist') add('プレイリストを開く', () => openItem(item));
+  if (item.kind === 'playlist') {
+    add('プレイリストを開く', () => openItem(item));
+    const inLib = myPlaylistIds.has(barePlId(item.id));
+    add(inLib ? 'ライブラリから削除' : 'ライブラリに追加', () => togglePlaylistLibrary(item.id, item.title, item.thumbnail || ''));
+  }
   add('リンクをコピー', async () => {
     const url = playable
       ? `https://music.youtube.com/watch?v=${item.id}`
@@ -850,12 +854,36 @@ async function refreshMyPlaylists() {
 function currentPlaylistId() {
   return currentNav && currentNav.type === 'page' && currentNav.kind === 'playlist' ? barePlId(currentNav.id) : '';
 }
+let currentPageOwned = null;
 function currentPlaylistOwned() {
   const id = currentPlaylistId();
-  return !!id && myPlaylistIds.has(id);
+  if (!id) return false;
+  if (currentPageOwned === true) return true;
+  if (currentPageOwned === false) return false;
+  return myPlaylistIds.has(id);
 }
 function updateManageBtn() {
+  const isPl = !!(currentNav && currentNav.type === 'page' && currentNav.kind === 'playlist');
   if (els.pageManageBtn) els.pageManageBtn.hidden = !currentPlaylistOwned();
+  if (els.pageSaveBtn) {
+    const saved = isPl && myPlaylistIds.has(currentPlaylistId());
+    els.pageSaveBtn.hidden = !(isPl && currentPageOwned !== true);
+    els.pageSaveBtn.textContent = saved ? '✓ ライブラリに追加済み' : '＋ ライブラリに追加';
+    els.pageSaveBtn.classList.toggle('active', saved);
+  }
+}
+async function togglePlaylistLibrary(playlistId, title, artwork) {
+  const saved = myPlaylistIds.has(barePlId(playlistId));
+  const res = await (saved
+    ? window.lunar.removePlaylistFromLibrary(playlistId)
+    : window.lunar.addPlaylistToLibrary(playlistId)).catch((err) => ({ ok: false, error: err.message }));
+  if (res && res.ok) {
+    showToast({ title: saved ? 'ライブラリから削除しました' : 'ライブラリに追加しました', artist: title || '', artwork: artwork || '' });
+    refreshPlaylistsUI();
+    return true;
+  }
+  showToast({ title: saved ? '削除できませんでした' : '追加できませんでした', artist: (res && res.error) || '', artwork: artwork || '' });
+  return false;
 }
 async function refreshPlaylistsUI() {
   await refreshMyPlaylists();
@@ -1064,6 +1092,15 @@ function openShortcutsModal() {
   modalButton(actions, '閉じる', 'primary', () => closeModal());
 }
 els.pageManageBtn.addEventListener('click', () => openPlaylistManageModal());
+els.pageSaveBtn.addEventListener('click', () => {
+  if (currentNav && currentNav.kind === 'playlist') {
+    togglePlaylistLibrary(currentNav.id, els.pageTitle.textContent, pageThumbSrcForSave());
+  }
+});
+function pageThumbSrcForSave() {
+  const img = els.pageThumb;
+  return img && img.style.display !== 'none' ? (img.getAttribute('src') || '') : '';
+}
 els.newPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
 els.sidebarNewPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
 
@@ -1654,6 +1691,7 @@ function renderPage(page) {
     els.pageShuffle.hidden = true;
     els.pageShuffle.onclick = null;
   }
+  currentPageOwned = page.kind === 'playlist' && 'owned' in page ? page.owned : null;
   els.libraryChips.hidden = page.kind !== 'library';
   updateManageBtn();
   if (page.kind === 'playlist') refreshMyPlaylists();

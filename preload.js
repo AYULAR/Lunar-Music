@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('lunar', {
   createPlaylist: (payload) => ipcRenderer.invoke('playlist:create', payload),
   addToPlaylist: (playlistId, videoIds) => ipcRenderer.invoke('playlist:add-videos', playlistId, videoIds),
   removeFromPlaylist: (playlistId, videoIds) => ipcRenderer.invoke('playlist:remove-videos', playlistId, videoIds),
+  addPlaylistToLibrary: (playlistId) => ipcRenderer.invoke('playlist:add-to-library', playlistId),
+  removePlaylistFromLibrary: (playlistId) => ipcRenderer.invoke('playlist:remove-from-library', playlistId),
   renamePlaylist: (playlistId, name) => ipcRenderer.invoke('playlist:rename', playlistId, name),
   setPlaylistDescription: (playlistId, description) => ipcRenderer.invoke('playlist:set-description', playlistId, description),
   deletePlaylist: (playlistId) => ipcRenderer.invoke('playlist:delete', playlistId),
