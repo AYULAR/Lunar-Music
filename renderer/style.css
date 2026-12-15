@@ -141,6 +141,7 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .view-actions .glass-btn { height: 38px; padding: 0 15px; font-size: 13.5px; }
 .view-actions .glass-btn .icon { width: 18px; height: 18px; }
 .view-actions #queueBtn .icon, .view-actions #lyricsBtn .icon { width: 20px; height: 20px; }
+.view-actions #playerDownloadBtn .icon, .view-actions #sleepBtn .icon { width: 20px; height: 20px; }
 
 /* ---------- player layout ---------- */
 #playerView {

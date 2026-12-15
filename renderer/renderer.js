@@ -7,7 +7,7 @@ const els = {
   volume: $('volume'), status: $('statusText'),
   shuffleBtn: $('shuffleBtn'), repeatBtn: $('repeatBtn'),
   modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
-  playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'),
+  playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'), sleepBtnLabel: $('sleepBtnLabel'),
   nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
@@ -3295,17 +3295,22 @@ let sleepTimerState = null;
 function refreshSleepBtn() {
   const b = els.sleepBtn;
   if (!b) return;
+  const label = els.sleepBtnLabel;
   if (!sleepTimerState) {
-    b.textContent = 'タイマー';
+    if (label) { label.textContent = ''; label.hidden = true; }
     b.classList.remove('on');
+    b.title = 'スリープタイマー';
     return;
   }
   b.classList.add('on');
   if (sleepTimerState.mode === 'trackEnd') {
-    b.textContent = '曲の終わりまで';
+    if (label) { label.textContent = '曲の終わりまで'; label.hidden = false; }
+    b.title = 'スリープタイマー（曲の終わりまで）';
   } else {
     const s = Math.max(0, Math.ceil((sleepTimerState.deadline - Date.now()) / 1000));
-    b.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const text = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (label) { label.textContent = text; label.hidden = false; }
+    b.title = `スリープタイマー（あと ${text}）`;
   }
 }
 setInterval(() => {
