@@ -45,7 +45,7 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-const PARTITION = 'persist:aura-ytmusic';
+const PARTITION = 'persist:lunar-music';
 const MUSIC_HOME = 'https://music.youtube.com/';
 
 /* ------------------------------------------------------------------ */
