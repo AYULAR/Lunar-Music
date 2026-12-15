@@ -606,11 +606,19 @@ function syncTheaterBtn() {
     els.theaterBtn.title = on ? 'シアターモードを終了 (T)' : 'シアターモード (T)';
   }
 }
+let theaterCameFromExpanded = true;
 function toggleTheater(force) {
-  const on = force !== undefined ? force : !document.body.classList.contains('theater');
-  if (on && !document.body.classList.contains('expanded')) openExpanded();
+  const wasOn = document.body.classList.contains('theater');
+  const on = force !== undefined ? force : !wasOn;
+  if (on) {
+    // Remember where theater was entered from: exiting returns there
+    // (expanded player, or the browse/search view underneath it).
+    theaterCameFromExpanded = document.body.classList.contains('expanded');
+    if (!theaterCameFromExpanded) openExpanded();
+  }
   document.body.classList.toggle('theater', on);
   syncTheaterBtn();
+  if (!on && wasOn && !theaterCameFromExpanded) closeExpanded();
 }
 function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
