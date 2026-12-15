@@ -187,6 +187,10 @@ function applyVisualizer(on) {
   visualizerSetting = !!on;
   syncVizState();
 }
+function applyVizIntensity(v) {
+  const n = Number(v);
+  document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
+}
 const VIZ_BANDS = 48;
 function vizResample(src) {
   const out = new Float32Array(VIZ_BANDS);
@@ -215,6 +219,7 @@ let vizBandCurrent = new Float32Array(VIZ_BANDS);
 let vizSmooth = new Float32Array(VIZ_BANDS);
 let vizSmoothTmp = new Float32Array(VIZ_BANDS);
 let vizGhosts = [];
+let vizPeaks = new Float32Array(64);
 let vizParticles = [];
 let vizCanvasW = 0;
 let vizCanvasH = 0;
@@ -270,98 +275,52 @@ function drawVizCanvas(dtMs) {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  // Bottom-anchored spectral silhouette: the filled wave rises from
-  // the very bottom edge of the window (cava-style grounding), so there
-  // is no in-screen baseline seam, horizon line or reflection — the
-  // shape simply emerges from the bottom edge. Both ends pinch down
-  // to the bottom via an edge window, and the fill dissolves upward.
-  const maxH = vizCanvasH * 0.27;
+  // cava-style bars: bottom-anchored rounded bars, one per log band,
+  // vertical accent gradient, peak-hold caps with gravity decay.
+  // The shared pipeline (48 log bands, global-peak normalization,
+  // sample interpolation + dt smoothing) keeps the spectral shape and
+  // the motion smooth — none of the pegged, stepping "fence" look.
+  const maxH = vizCanvasH * 0.26;
   const idle = 1 - vizCurrent.level;
-  const smooth01 = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
-  const edgeWindow = (i) => {
-    const f = i / (VIZ_BANDS - 1);
-    return smooth01(f / 0.09) * smooth01((1 - f) / 0.14);
-  };
-  const ampAt = (arr, i, scale) => {
-    const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
-    const v = Math.min(1, Math.max(0, arr[i]) + breathe * idle);
-    return Math.pow(v, 0.95) * maxH * scale * edgeWindow(i);
-  };
-  const xAt = (i) => left + availW * (0.03 + 0.94 * (i / (VIZ_BANDS - 1)));
-  const makePts = (arr, scale) => {
-    const out = new Array(arr.length);
-    for (let i = 0; i < arr.length; i++) {
-      out[i] = { x: xAt(i), y: vizCanvasH - ampAt(arr, i, scale) };
-    }
-    return out;
-  };
-  const traceSmooth = (pts, closeToBottom) => {
-    const p = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = p(i - 1), p1 = p(i), p2 = p(i + 1), p3 = p(i + 2);
-      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
-      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
-      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2.x, p2.y);
-    }
-    if (closeToBottom) {
-      ctx.lineTo(pts[pts.length - 1].x, vizCanvasH);
-      ctx.lineTo(pts[0].x, vizCanvasH);
-      ctx.closePath();
-    }
-  };
-  const bottomFill = (scale, peakAlpha) => {
-    const g = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH * scale);
-    g.addColorStop(0, `rgba(${rgb}, ${peakAlpha.toFixed(3)})`);
-    g.addColorStop(0.5, `rgba(${rgb}, ${(peakAlpha * 0.42).toFixed(3)})`);
-    g.addColorStop(1, `rgba(${rgb}, 0)`);
-    return g;
-  };
-  // Bass glow pooling at the bottom center (radial arc, zero-alpha rim).
-  const glowCx = left + availW / 2;
-  const glowR = availW * 0.42;
-  const glow = ctx.createRadialGradient(glowCx, vizCanvasH, 0, glowCx, vizCanvasH, glowR);
-  glow.addColorStop(0, `rgba(${rgb}, ${(0.05 + vizCurrent.bass * 0.1).toFixed(3)})`);
-  glow.addColorStop(1, `rgba(${rgb}, 0)`);
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(glowCx, vizCanvasH, glowR, 0, Math.PI * 2);
-  ctx.fill();
-  // Ghost wash: the same silhouette ~200ms in the past, fill only (no
-  // crest stroke — a second stray line reads as noise behind the UI).
-  const ghost = vizGhosts[0];
-  if (ghost && ghost !== vizSmooth) {
-    const gpts = makePts(ghost, 0.55);
-    traceSmooth(gpts, true);
-    ctx.fillStyle = bottomFill(0.55, 0.13);
-    ctx.fill();
-  }
-  // Main silhouette.
-  const pts = makePts(vizSmooth, 1);
-  traceSmooth(pts, true);
-  ctx.fillStyle = bottomFill(1, 0.4);
-  ctx.fill();
-  // Crest: horizontal color ramp (deep accent at bass → pale at treble,
-  // like cava's horizontal gradient themes), glow pass + bright core.
+  const bars = 64;
+  const slot = availW / bars;
+  const bw = Math.max(2, slot * 0.52);
   const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
-  const mixWhite = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
-  const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
-  const cc1 = mixWhite(0), cc2 = mixWhite(0.25), cc3 = mixWhite(0.45);
-  crestGrad.addColorStop(0, `rgba(${cc1[0]}, ${cc1[1]}, ${cc1[2]}, .85)`);
-  crestGrad.addColorStop(0.55, `rgba(${cc2[0]}, ${cc2[1]}, ${cc2[2]}, .8)`);
-  crestGrad.addColorStop(1, `rgba(${cc3[0]}, ${cc3[1]}, ${cc3[2]}, .75)`);
-  traceSmooth(pts, false);
-  ctx.strokeStyle = crestGrad;
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = Math.max(5, vizCanvasW * 0.0045);
-  ctx.lineJoin = 'round';
-  ctx.stroke();
-  traceSmooth(pts, false);
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = crestGrad;
-  ctx.lineWidth = Math.max(1.4, vizCanvasW * 0.0011);
-  ctx.stroke();
+  const shade = (f) => partsRgb.map((c) => Math.max(0, Math.min(255, Math.round(c * f))));
+  const tint = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
+  const gBot = shade(0.62), gTop = tint(0.35);
+  const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
+  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, .85)`);
+  grad.addColorStop(0.55, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, .5)`);
+  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, .35)`);
+  const capC = tint(0.6);
+  const capStyle = `rgba(${capC[0]}, ${capC[1]}, ${capC[2]}, .5)`;
+  const capH = Math.max(2, bw * 0.22);
+  const peakDecay = Math.exp(-dt / 1100);
+  ctx.fillStyle = grad;
+  for (let i = 0; i < bars; i++) {
+    const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
+    const pos = (i / (bars - 1)) * (VIZ_BANDS - 1);
+    const loI = Math.floor(pos);
+    const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
+    const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
+    const v = Math.pow(Math.min(1, Math.max(0, bandV) + breathe * idle), 1.05);
+    vizPeaks[i] = Math.max(v, vizPeaks[i] * peakDecay);
+    const h = Math.max(2, v * maxH);
+    const x = left + i * slot + (slot - bw) / 2;
+    const y = vizCanvasH - h;
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, bw, h, Math.min(bw / 2, 6 * dpr));
+      ctx.fill();
+    } else {
+      ctx.fillRect(x, y, bw, h);
+    }
+    const py = vizCanvasH - vizPeaks[i] * maxH;
+    ctx.fillStyle = capStyle;
+    ctx.fillRect(x, py - capH - 2 * dpr, bw, capH);
+    ctx.fillStyle = grad;
+  }
   // Slow drifting dust motes (ambient second-screen feel), dt-based so
   // their speed no longer depends on the frame rate.
   if (!vizParticles.length) {
@@ -1388,6 +1347,7 @@ function renderSettingsPage() {
   slider(audio, 'プリエンプ', -12, 12, 1, st.preampDb || 0, (v) => `${v} dB`, (v) => { st.preampDb = v; save({ preampDb: v }); });
   toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; save({ limiter: v }); });
   toggle(audio, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
+  slider(audio, 'ビジュアライザーの強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; save({ vizIntensity: v }); applyVizIntensity(v); });
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; save({ skipSilence: v }); });
   slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; save({ fadeInSec: v }); });
   const outRow = row(audio, '出力デバイス');
@@ -2405,7 +2365,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -2787,7 +2747,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());

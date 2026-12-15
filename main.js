@@ -1189,7 +1189,7 @@ const SETTINGS_DEFAULTS = {
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
-  discordPresence: false, discordClientId: '', visualizer: true, sidebarPlaylistsCollapsed: false
+  discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, sidebarPlaylistsCollapsed: false
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
