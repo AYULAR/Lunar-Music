@@ -270,30 +270,36 @@ function drawVizCanvas(dtMs) {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  // Aurora-horizon design: a filled spectral surface on a horizon line,
-  // a lagged ghost ribbon behind it, a faint reflection below, and a
-  // bass-driven glow pooling under the horizon. Catmull-Rom splines
-  // keep the crest a smooth ribbon, never a row of segments.
-  const baseY = vizCanvasH * 0.88;
-  const maxH = vizCanvasH * 0.36;
+  // Mirrored smooth wave: the center-line mirror style (cava horizontal
+  // gradient themes, NebulaViz/WebberUI mirrored wave). One filled
+  // ribbon floats mid-screen, mirrored about its center line and
+  // pinched closed at both ends — no baseline, no floor line, and
+  // nothing ever touches the bottom edge of the window.
+  const centerY = vizCanvasH * 0.68;
+  const maxH = vizCanvasH * 0.3;
   const idle = 1 - vizCurrent.level;
-  const heightAt = (arr, i, scale) => {
-    const breathe = 0.018 + 0.012 * Math.sin(now * 0.0011 + i * 0.42);
+  const smooth01 = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+  const edgeWindow = (i) => {
+    const f = i / (VIZ_BANDS - 1);
+    return smooth01(f / 0.07) * smooth01((1 - f) / 0.12);
+  };
+  const ampAt = (arr, i, scale) => {
+    const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
     const v = Math.min(1, Math.max(0, arr[i]) + breathe * idle);
-    return Math.max(1.5, Math.pow(v, 1.12) * maxH * scale);
+    return Math.pow(v, 1.12) * maxH * scale * edgeWindow(i);
   };
-  const makePts = (arr, scale, flip) => {
-    const out = new Array(arr.length);
+  const xAt = (i) => left + availW * (0.015 + 0.97 * (i / (VIZ_BANDS - 1)));
+  const makeLens = (arr, scale) => {
+    const top = new Array(arr.length);
+    const bot = new Array(arr.length);
     for (let i = 0; i < arr.length; i++) {
-      const h = heightAt(arr, i, scale);
-      out[i] = {
-        x: left + (availW * i) / (arr.length - 1),
-        y: flip ? baseY + h : baseY - h
-      };
+      const a = ampAt(arr, i, scale);
+      top[i] = { x: xAt(i), y: centerY - a };
+      bot[i] = { x: xAt(i), y: centerY + a * 0.55 };
     }
-    return out;
+    return { top, bot };
   };
-  const traceSmooth = (pts, close) => {
+  const traceSmooth = (pts, closePath) => {
     const p = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -303,66 +309,67 @@ function drawVizCanvas(dtMs) {
       const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
       ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2.x, p2.y);
     }
-    if (close) {
-      ctx.lineTo(pts[pts.length - 1].x, baseY);
-      ctx.lineTo(pts[0].x, baseY);
-      ctx.closePath();
-    }
+    if (closePath) ctx.closePath();
   };
-  const hg = Math.max(2, vizCanvasH * 0.002);
-  // Bass glow pooling beneath the horizon.
-  const glowR = availW * 0.55;
-  const glow = ctx.createRadialGradient(left + availW / 2, baseY + glowR * 0.35, 0, left + availW / 2, baseY + glowR * 0.35, glowR);
-  glow.addColorStop(0, `rgba(${rgb}, ${(0.05 + vizCurrent.bass * 0.13).toFixed(3)})`);
+  const lensLoop = (lens) => lens.top.concat(lens.bot.slice().reverse());
+  const lensFill = (scale, peakAlpha) => {
+    const g = ctx.createLinearGradient(0, centerY - maxH * scale, 0, centerY + maxH * scale * 0.55);
+    g.addColorStop(0, `rgba(${rgb}, 0)`);
+    g.addColorStop(0.42, `rgba(${rgb}, ${(peakAlpha * 0.45).toFixed(3)})`);
+    g.addColorStop(0.645, `rgba(${rgb}, ${peakAlpha.toFixed(3)})`);
+    g.addColorStop(0.85, `rgba(${rgb}, ${(peakAlpha * 0.4).toFixed(3)})`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    return g;
+  };
+  // Bass glow: a radial pool centered on the ribbon (arc fill with a
+  // zero-alpha rim, so it can never show a rectangular edge).
+  const glowCx = left + availW / 2;
+  const glowR = availW * 0.42;
+  const glow = ctx.createRadialGradient(glowCx, centerY, 0, glowCx, centerY, glowR);
+  glow.addColorStop(0, `rgba(${rgb}, ${(0.04 + vizCurrent.bass * 0.09).toFixed(3)})`);
   glow.addColorStop(1, `rgba(${rgb}, 0)`);
   ctx.fillStyle = glow;
-  ctx.fillRect(left, baseY - glowR * 0.65, availW, glowR * 1.3);
-  // Ghost ribbon: the same surface ~200ms in the past, lower and fainter.
+  ctx.beginPath();
+  ctx.arc(glowCx, centerY, glowR, 0, Math.PI * 2);
+  ctx.fill();
+  // Ghost ribbon: the same lens ~200ms in the past, smaller and fainter.
   const ghost = vizGhosts[0];
   if (ghost && ghost !== vizSmooth) {
-    const gpts = makePts(ghost, 0.62, false);
-    const ggrad = ctx.createLinearGradient(0, baseY, 0, baseY - maxH * 0.62);
-    ggrad.addColorStop(0, `rgba(${rgb}, .20)`);
-    ggrad.addColorStop(1, `rgba(${rgb}, 0)`);
-    traceSmooth(gpts, true);
-    ctx.fillStyle = ggrad;
+    const gl = makeLens(ghost, 0.55);
+    traceSmooth(lensLoop(gl), true);
+    ctx.fillStyle = lensFill(0.55, 0.16);
     ctx.fill();
-    traceSmooth(gpts, false);
-    ctx.strokeStyle = `rgba(${rgb}, .28)`;
-    ctx.lineWidth = Math.max(2, vizCanvasW * 0.002);
+    traceSmooth(gl.top, false);
+    ctx.strokeStyle = `rgba(${rgb}, .22)`;
+    ctx.lineWidth = Math.max(2, vizCanvasW * 0.0018);
     ctx.lineJoin = 'round';
     ctx.stroke();
   }
-  // Reflection below the horizon.
-  const rpts = makePts(vizSmooth, 0.36, true);
-  const rgrad = ctx.createLinearGradient(0, baseY, 0, baseY + maxH * 0.36);
-  rgrad.addColorStop(0, `rgba(${rgb}, .14)`);
-  rgrad.addColorStop(1, `rgba(${rgb}, 0)`);
-  traceSmooth(rpts, true);
-  ctx.fillStyle = rgrad;
+  // Main ribbon fill.
+  const lens = makeLens(vizSmooth, 1);
+  traceSmooth(lensLoop(lens), true);
+  ctx.fillStyle = lensFill(1, 0.38);
   ctx.fill();
-  // Main surface.
-  const pts = makePts(vizSmooth, 1, false);
-  const grad = ctx.createLinearGradient(0, baseY, 0, baseY - maxH);
-  grad.addColorStop(0, `rgba(${rgb}, .5)`);
-  grad.addColorStop(0.55, `rgba(${rgb}, .2)`);
-  grad.addColorStop(1, `rgba(${rgb}, 0)`);
-  traceSmooth(pts, true);
-  ctx.fillStyle = grad;
-  ctx.fill();
-  // Crest: soft glow pass + bright core line along the wave top.
-  traceSmooth(pts, false);
-  ctx.strokeStyle = `rgba(${rgb}, .20)`;
+  // Crest: horizontal color ramp (deep accent at bass → pale at treble,
+  // like cava's horizontal gradient themes), glow pass + bright core.
+  const partsRgb = rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
+  const mixWhite = (f) => partsRgb.map((c) => Math.round(c + (255 - c) * f));
+  const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
+  const cc1 = mixWhite(0), cc2 = mixWhite(0.35), cc3 = mixWhite(0.62);
+  crestGrad.addColorStop(0, `rgba(${cc1[0]}, ${cc1[1]}, ${cc1[2]}, .85)`);
+  crestGrad.addColorStop(0.55, `rgba(${cc2[0]}, ${cc2[1]}, ${cc2[2]}, .8)`);
+  crestGrad.addColorStop(1, `rgba(${cc3[0]}, ${cc3[1]}, ${cc3[2]}, .75)`);
+  traceSmooth(lens.top, false);
+  ctx.strokeStyle = crestGrad;
+  ctx.globalAlpha = 0.5;
   ctx.lineWidth = Math.max(5, vizCanvasW * 0.0045);
   ctx.lineJoin = 'round';
   ctx.stroke();
-  traceSmooth(pts, false);
-  ctx.strokeStyle = `rgba(${rgb}, .7)`;
+  traceSmooth(lens.top, false);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = crestGrad;
   ctx.lineWidth = Math.max(1.4, vizCanvasW * 0.0011);
   ctx.stroke();
-  // Horizon line.
-  ctx.fillStyle = `rgba(${rgb}, .20)`;
-  ctx.fillRect(left, baseY - hg / 2, availW, hg);
   // Slow drifting dust motes (ambient second-screen feel), dt-based so
   // their speed no longer depends on the frame rate.
   if (!vizParticles.length) {
