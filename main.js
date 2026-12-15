@@ -174,6 +174,43 @@ function guestGetQueue() {
     };
   }).filter(function (i) { return i.id && i.title; });
 }
+function guestInstallStatsGuard() {
+  if (window.__lunarStatsGuard) return true;
+  window.__lunarStatsGuard = true;
+  var blocked = function (u) {
+    return window.__lunarRecordHistory === false && String(u || '').indexOf('/api/stats/') !== -1;
+  };
+  var of = window.fetch;
+  if (of) {
+    window.fetch = function (input, init) {
+      var u = typeof input === 'string' ? input : (input && input.url) || '';
+      if (blocked(u)) return Promise.resolve(new Response('', { status: 200 }));
+      return of.apply(this, arguments);
+    };
+  }
+  var oa = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    this.__lunarStatsBlocked = blocked(u);
+    return oa.apply(this, arguments);
+  };
+  var os = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () {
+    if (this.__lunarStatsBlocked) return;
+    return os.apply(this, arguments);
+  };
+  if (navigator.sendBeacon) {
+    var ob = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (u, d) {
+      if (blocked(u)) return true;
+      return ob(u, d);
+    };
+  }
+  return true;
+}
+function guestSetRecordHistory(on) {
+  window.__lunarRecordHistory = !!on;
+  return true;
+}
 function guestListOutputs() {
   return navigator.mediaDevices.enumerateDevices().then(function (devs) {
     return devs.filter(function (d) { return d.kind === 'audiooutput'; }).map(function (d, i) {
@@ -479,6 +516,16 @@ function startPolling() {
         const state = await runInGuest(guest, guestGetState);
         if (state) {
           lastState = state;
+          // Guest auto-advance (track ended) would otherwise ignore our
+          // custom queue. If the guest moved to a track we did not request
+          // while the custom queue is non-empty, play the queued item now.
+          if (prevPolledVideoId && state.videoId && state.videoId !== prevPolledVideoId
+              && pendingPlayVideoId !== state.videoId && customQueue.length && !state.isAd) {
+            const item = customQueue.shift();
+            console.log('[lunar] custom queue overrides guest auto-advance:', item.id);
+            requestPlayVideo(item.id, item.playlistId || '', item).catch(() => {});
+          }
+          prevPolledVideoId = state.videoId || prevPolledVideoId;
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused) {
             await runInGuest(guest, guestPlay);
           }
@@ -590,6 +637,8 @@ function createWindow() {
     runInGuest(guest, guestInstallAdHandler).then((ok) => {
       console.log('[lunar] guest ad handler installed:', ok);
       runInGuest(guest, guestApplyAudio, loadSettings());
+      runInGuest(guest, guestInstallStatsGuard);
+      runInGuest(guest, guestSetRecordHistory, loadSettings().recordYtmHistory !== false);
       runInGuest(guest, guestSetVolume, loadSettings().volume != null ? loadSettings().volume : 0.8);
       if (videoMode) runInGuest(guest, guestSetVideoChrome, true);
     });
@@ -651,12 +700,36 @@ ipcMain.handle('queue:set', (_e, items) => {
   customQueue = Array.isArray(items) ? items.filter((i) => i && i.id) : [];
   return [...customQueue];
 });
-ipcMain.handle('queue:enqueue', (_e, item) => {
-  if (item && item.id) customQueue.push(item);
+// "Play next"/"Add to queue" insert into the guest's current queue rather
+// than replacing it: seed our queue with the guest queue remainder (after
+// the current track) once, then insert/shift within that list. Subsequent
+// advances (manual or auto) walk this list, so the generated queue order
+// survives inserting a track right after the current one.
+async function seedCustomQueueFromGuest() {
+  if (customQueue.length) return;
+  const items = await fetchGuestQueueItems(lastState && lastState.videoId).catch(() => null);
+  if (!items || !items.length) return;
+  const idx = items.findIndex((i) => lastState && i.id === lastState.videoId);
+  const rest = idx >= 0 ? items.slice(idx + 1) : items;
+  for (const it of rest) {
+    customQueue.push({
+      kind: it.kind || 'song', id: it.id, title: it.title || '',
+      subtitle: it.subtitle || '', thumbnail: it.thumbnail || '', playlistId: it.playlistId || ''
+    });
+  }
+}
+ipcMain.handle('queue:enqueue', async (_e, item) => {
+  if (item && item.id) {
+    await seedCustomQueueFromGuest();
+    customQueue.push(item);
+  }
   return [...customQueue];
 });
-ipcMain.handle('queue:play-next', (_e, item) => {
-  if (item && item.id) customQueue.unshift(item);
+ipcMain.handle('queue:play-next', async (_e, item) => {
+  if (item && item.id) {
+    await seedCustomQueueFromGuest();
+    customQueue.unshift(item);
+  }
   return [...customQueue];
 });
 ipcMain.handle('queue:clear', () => { customQueue = []; return []; });
@@ -780,6 +853,11 @@ async function requestPlayVideo(id, playlistId, meta) {
 ipcMain.handle('player:play-video', async (_e, videoId, playlistId, meta) => {
   const id = String(videoId || '');
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return false;
+  // Explicit user picks resync the seeded queue: keep only the tail after
+  // the picked item when it came from our queue, otherwise drop the seed
+  // (the guest generates a fresh queue around the picked track).
+  const ci = customQueue.findIndex((i) => i.id === id);
+  customQueue = ci >= 0 ? customQueue.slice(ci + 1) : [];
   await requestPlayVideo(id, playlistId, meta);
   return true;
 });
@@ -1079,6 +1157,7 @@ async function mpvAdvance(dir) {
    pingback, so register each play explicitly via WEB_REMIX TrackInfo
    (addToWatchHistory + periodic watch-time updates). */
 let lastHistoryId = '';
+let prevPolledVideoId = '';
 let historyInfo = null;
 let historyInfoId = '';
 let historyPingAt = 0;
@@ -1106,6 +1185,7 @@ function registerYtmHistory(state) {
       if (!auth) return;
       const info = await auth.music.getInfo(id);
       if (lastHistoryId !== id) return;
+      if (loadSettings().recordYtmHistory === false) return;
       historyInfo = info;
       historyInfoId = id;
       historyPingAt = Date.now();
@@ -1690,6 +1770,112 @@ ipcMain.handle('library:save-track', async (_e, id) => {
     return { ok: false, error: err.message };
   }
 });
+/* ---- Own-playlist management (authed PlaylistManager) ---- */
+function barePlaylistId(id) {
+  const s = String(id || '');
+  return s.startsWith('VLPL') ? s.slice(2) : s;
+}
+function invalidatePlaylistCaches(playlistId) {
+  for (const key of [...apiCache.keys()]) {
+    if (key.startsWith('library') || key.startsWith('home') || (playlistId && key === `playlist:${playlistId}`) || (playlistId && key === `playlist:${barePlaylistId(playlistId)}`)) {
+      apiCache.delete(key);
+    }
+  }
+}
+async function withAuthedPlaylist(fn) {
+  const auth = await getAuthedInnertube().catch(() => null);
+  if (!auth) return { ok: false, error: 'ログインが必要です（Browse表示でログインしてください）' };
+  return fn(auth);
+}
+ipcMain.handle('playlists:mine', async () => {
+  try {
+    const lib = await fetchLibraryPage();
+    if (!lib || !lib.ok) return { ok: false, error: (lib && lib.error) || 'ログインが必要です', items: [] };
+    const items = (lib.page.sections || [])
+      .flatMap((s) => s.items || [])
+      .filter((i) => i.kind === 'playlist')
+      .map((i) => ({ id: i.id, title: i.title, thumbnail: i.thumbnail || '' }));
+    return { ok: true, items };
+  } catch (err) {
+    return { ok: false, error: err.message, items: [] };
+  }
+});
+ipcMain.handle('playlist:create', async (_e, payload) => {
+  try {
+    const title = String((payload && payload.title) || '').trim();
+    if (!title) return { ok: false, error: 'タイトルを入力してください' };
+    const videoIds = Array.isArray(payload && payload.videoIds) ? payload.videoIds.filter((v) => /^[A-Za-z0-9_-]{11}$/.test(String(v))) : [];
+    const privacy = ['PUBLIC', 'PRIVATE', 'UNLISTED'].includes(payload && payload.privacy) ? payload.privacy : 'PRIVATE';
+    const description = String((payload && payload.description) || '').trim();
+    return await withAuthedPlaylist(async (auth) => {
+      const res = await auth.playlist.create(title, videoIds, privacy, description || undefined);
+      if (!res || res.success === false) return { ok: false, error: `作成に失敗しました (status ${res && res.status_code})` };
+      invalidatePlaylistCaches(res.playlist_id);
+      return { ok: true, id: res.playlist_id || '' };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:add-videos', async (_e, playlistId, videoIds) => {
+  try {
+    const list = (Array.isArray(videoIds) ? videoIds : []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(String(v)));
+    if (!playlistId || !list.length) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist(async (auth) => {
+      await auth.playlist.addVideos(barePlaylistId(playlistId), list);
+      invalidatePlaylistCaches(playlistId);
+      return { ok: true };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:remove-videos', async (_e, playlistId, videoIds) => {
+  try {
+    const list = (Array.isArray(videoIds) ? videoIds : []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(String(v)));
+    if (!playlistId || !list.length) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist(async (auth) => {
+      await auth.playlist.removeVideos(barePlaylistId(playlistId), list);
+      invalidatePlaylistCaches(playlistId);
+      return { ok: true };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:rename', async (_e, playlistId, name) => {
+  try {
+    const title = String(name || '').trim();
+    if (!playlistId || !title) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist(async (auth) => {
+      // PlaylistManager.setName sends a snake_case field the endpoint ignores;
+      // call the edit endpoint (browse/edit_playlist) directly instead.
+      await auth.actions.execute('browse/edit_playlist', {
+        playlistId: barePlaylistId(playlistId),
+        actions: [{ action: 'ACTION_SET_PLAYLIST_NAME', playlistName: title }]
+      });
+      invalidatePlaylistCaches(playlistId);
+      return { ok: true };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('playlist:delete', async (_e, playlistId) => {
+  try {
+    if (!playlistId) return { ok: false, error: '対象が不正です' };
+    return await withAuthedPlaylist(async (auth) => {
+      // PlaylistManager.delete's endpoint lacks an api_url in this youtubei.js
+      // version ("Expected an api_url"); call the delete endpoint directly.
+      const res = await auth.actions.execute('/playlist/delete', { playlistId: barePlaylistId(playlistId) });
+      if (!res || res.success === false) return { ok: false, error: `削除に失敗しました (status ${res && res.status_code})` };
+      invalidatePlaylistCaches(playlistId);
+      return { ok: true };
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('set-settings', async (_e, patch) => {
   const next = saveSettings(patch || {});
@@ -1697,6 +1883,10 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
   if (guest && !guest.webContents.isDestroyed()) {
     await runInGuest(guest, guestApplyAudio, next);
+    if (patch && patch.recordYtmHistory !== undefined) {
+      await runInGuest(guest, guestInstallStatsGuard);
+      await runInGuest(guest, guestSetRecordHistory, patch.recordYtmHistory !== false);
+    }
   }
   return next;
 });

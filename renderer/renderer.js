@@ -32,6 +32,8 @@ const els = {
   barQueue: $('barQueue'), barLyrics: $('barLyrics'), barSeek: $('barSeek'), miniModeBtn: $('miniModeBtn'),
   navBack: $('navBack'), navForward: $('navForward'),
   sidebarPlaylists: $('sidebarPlaylists'), sidebarPlaylistItems: $('sidebarPlaylistItems'),
+  modalOverlay: $('modalOverlay'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalClose: $('modalClose'),
+  pageManageBtn: $('pageManageBtn'), newPlaylistBtn: $('newPlaylistBtn'), sidebarNewPlaylistBtn: $('sidebarNewPlaylistBtn'),
   mediaToggle: $('mediaToggle'),
   searchNavBtn: $('searchNavBtn'),
   stars: $('stars')
@@ -386,6 +388,18 @@ function openContextMenu(item, anchor) {
       showToast({ title: 'キューに追加しました', artist: item.title, artwork: item.thumbnail });
       if (panelType === 'queue') renderQueuePanelContent();
     });
+    add('プレイリストに追加', () => openPlaylistPicker(item));
+    if (currentPlaylistOwned()) {
+      add('プレイリストから削除', async () => {
+        const res = await window.lunar.removeFromPlaylist(currentNav.id, [item.id]).catch((err) => ({ ok: false, error: err.message }));
+        showToast({
+          title: res && res.ok ? 'プレイリストから削除しました' : '削除できませんでした',
+          artist: res && res.ok ? item.title : (res && res.error) || item.title,
+          artwork: item.thumbnail || ''
+        });
+        if (res && res.ok) refreshCurrentPlaylistPage();
+      });
+    }
     add('ダウンロード', async () => {
       const st = els.downloadStatus;
       if (st) st.textContent = 'ダウンロード中…';
@@ -427,6 +441,256 @@ document.addEventListener('click', (e) => {
     closeSidePanel();
   }
 }, true);
+
+/* ---------------- modal ---------------- */
+function openModal(title) {
+  els.modalTitle.textContent = title || '';
+  els.modalBody.textContent = '';
+  els.modalOverlay.hidden = false;
+}
+function closeModal() { els.modalOverlay.hidden = true; }
+els.modalClose.addEventListener('click', closeModal);
+els.modalOverlay.addEventListener('click', (e) => { if (e.target === els.modalOverlay) closeModal(); });
+function modalStatus(parent, text) {
+  const st = document.createElement('p');
+  st.className = 'modal-status';
+  st.textContent = text || '';
+  parent.appendChild(st);
+  return st;
+}
+function fieldRow(parent, labelText, control) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-field';
+  const lab = document.createElement('label');
+  lab.textContent = labelText;
+  wrap.append(lab, control);
+  parent.appendChild(wrap);
+  return wrap;
+}
+function actionRow(parent) {
+  const row = document.createElement('div');
+  row.className = 'modal-actions';
+  parent.appendChild(row);
+  return row;
+}
+function modalButton(parent, label, cls, fn) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'modal-btn' + (cls ? ' ' + cls : '');
+  b.textContent = label;
+  b.addEventListener('click', fn);
+  parent.appendChild(b);
+  return b;
+}
+
+/* ---------------- own playlists ---------------- */
+let myPlaylists = [];
+let myPlaylistIds = new Set();
+function barePlId(id) {
+  const s = String(id || '');
+  return s.startsWith('VLPL') ? s.slice(2) : s;
+}
+async function refreshMyPlaylists() {
+  const res = await window.lunar.listMyPlaylists().catch(() => null);
+  if (res && res.ok && Array.isArray(res.items)) {
+    myPlaylists = res.items;
+    myPlaylistIds = new Set(res.items.map((i) => barePlId(i.id)));
+  }
+  updateManageBtn();
+  return myPlaylists;
+}
+function currentPlaylistId() {
+  return currentNav && currentNav.type === 'page' && currentNav.kind === 'playlist' ? barePlId(currentNav.id) : '';
+}
+function currentPlaylistOwned() {
+  const id = currentPlaylistId();
+  return !!id && myPlaylistIds.has(id);
+}
+function updateManageBtn() {
+  if (els.pageManageBtn) els.pageManageBtn.hidden = !currentPlaylistOwned();
+}
+async function refreshPlaylistsUI() {
+  await refreshMyPlaylists();
+  loadSidebarPlaylists();
+  if (currentView === 'page' && currentNav && currentNav.kind === 'library') {
+    openPage('ライブラリ', () => window.lunar.getLibrary(), { kind: 'library', push: false });
+  }
+}
+function refreshCurrentPlaylistPage() {
+  if (currentView === 'page' && currentNav && currentNav.kind === 'playlist') {
+    openPage('プレイリスト', () => window.lunar.openPlaylist(currentNav.id), { kind: 'playlist', id: currentNav.id, push: false });
+  }
+}
+function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
+  openModal('新しいプレイリスト');
+  const body = els.modalBody;
+  const titleInp = document.createElement('input');
+  titleInp.type = 'text';
+  titleInp.placeholder = 'プレイリスト名';
+  fieldRow(body, '名前', titleInp);
+  const descInp = document.createElement('textarea');
+  descInp.placeholder = '説明（任意）';
+  fieldRow(body, '説明', descInp);
+  const privSel = document.createElement('select');
+  for (const [v, l] of [['PRIVATE', '非公開'], ['UNLISTED', '限定公開'], ['PUBLIC', '公開']]) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = l;
+    privSel.appendChild(o);
+  }
+  fieldRow(body, '公開設定', privSel);
+  const status = modalStatus(body, '');
+  const actions = actionRow(body);
+  modalButton(actions, 'キャンセル', '', () => closeModal());
+  const createBtn = modalButton(actions, '作成', 'primary', async () => {
+    const title = titleInp.value.trim();
+    if (!title) { status.textContent = '名前を入力してください'; status.className = 'modal-status error'; return; }
+    createBtn.disabled = true;
+    status.textContent = '作成中…';
+    status.className = 'modal-status';
+    const res = await window.lunar.createPlaylist({ title, description: descInp.value.trim(), privacy: privSel.value, videoIds: prefillVideoId ? [prefillVideoId] : [] }).catch((err) => ({ ok: false, error: err.message }));
+    if (!res || !res.ok) {
+      createBtn.disabled = false;
+      status.textContent = `作成できませんでした: ${(res && res.error) || ''}`;
+      status.className = 'modal-status error';
+      return;
+    }
+    closeModal();
+    showToast({ title: 'プレイリストを作成しました', artist: title, artwork: (prefillMeta && prefillMeta.thumbnail) || '' });
+    refreshPlaylistsUI();
+  });
+  setTimeout(() => titleInp.focus(), 30);
+}
+async function openPlaylistPicker(item) {
+  openModal('プレイリストに追加');
+  const body = els.modalBody;
+  const status = modalStatus(body, '読み込み中…');
+  const list = document.createElement('div');
+  body.appendChild(list);
+  const playlists = await refreshMyPlaylists();
+  status.remove();
+  if (!playlists.length) {
+    const p = document.createElement('p');
+    p.className = 'modal-status';
+    p.textContent = 'プレイリストがありません';
+    list.appendChild(p);
+  }
+  for (const pl of playlists) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'playlist-picker-row';
+    if (pl.thumbnail) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = pl.thumbnail;
+      row.appendChild(img);
+    }
+    const name = document.createElement('span');
+    name.textContent = pl.title;
+    row.appendChild(name);
+    row.addEventListener('click', async () => {
+      row.disabled = true;
+      const res = await window.lunar.addToPlaylist(pl.id, [item.id]).catch((err) => ({ ok: false, error: err.message }));
+      if (res && res.ok) {
+        closeModal();
+        showToast({ title: 'プレイリストに追加しました', artist: `${item.title} → ${pl.title}`, artwork: item.thumbnail || '' });
+        if (currentPlaylistId() === barePlId(pl.id)) refreshCurrentPlaylistPage();
+      } else {
+        row.disabled = false;
+        showToast({ title: '追加できませんでした', artist: (res && res.error) || '', artwork: item.thumbnail || '' });
+      }
+    });
+    list.appendChild(row);
+  }
+  const actions = actionRow(body);
+  modalButton(actions, '新しいプレイリストを作成', '', () => openPlaylistCreateModal(item.id, item));
+  modalButton(actions, 'キャンセル', '', () => closeModal());
+}
+function openPlaylistManageModal() {
+  if (!currentPlaylistOwned()) return;
+  openModal('プレイリストを管理');
+  const body = els.modalBody;
+  const nameInp = document.createElement('input');
+  nameInp.type = 'text';
+  nameInp.value = els.pageTitle.textContent || '';
+  fieldRow(body, '名前', nameInp);
+  const status = modalStatus(body, '');
+  const actions = actionRow(body);
+  modalButton(actions, '閉じる', '', () => closeModal());
+  const renameBtn = modalButton(actions, '名前を保存', 'primary', async () => {
+    const name = nameInp.value.trim();
+    if (!name || name === els.pageTitle.textContent) return;
+    renameBtn.disabled = true;
+    const res = await window.lunar.renamePlaylist(currentNav.id, name).catch((err) => ({ ok: false, error: err.message }));
+    renameBtn.disabled = false;
+    if (res && res.ok) {
+      els.pageTitle.textContent = name;
+      currentNav = { ...currentNav, title: name };
+      closeModal();
+      showToast({ title: '名前を変更しました', artist: name, artwork: '' });
+      refreshPlaylistsUI();
+    } else {
+      status.textContent = `変更できませんでした: ${(res && res.error) || ''}`;
+      status.className = 'modal-status error';
+    }
+  });
+  const delRow = actionRow(body);
+  let armed = false;
+  const delBtn = modalButton(delRow, 'このプレイリストを削除', 'danger', async () => {
+    if (!armed) {
+      armed = true;
+      delBtn.textContent = '本当に削除しますか？（もう一度クリック）';
+      return;
+    }
+    delBtn.disabled = true;
+    const res = await window.lunar.deletePlaylist(currentNav.id).catch((err) => ({ ok: false, error: err.message }));
+    if (res && res.ok) {
+      closeModal();
+      showToast({ title: 'プレイリストを削除しました', artist: nameInp.value, artwork: '' });
+      backView();
+      refreshPlaylistsUI();
+    } else {
+      delBtn.disabled = false;
+      armed = false;
+      delBtn.textContent = 'このプレイリストを削除';
+      status.textContent = `削除できませんでした: ${(res && res.error) || ''}`;
+      status.className = 'modal-status error';
+    }
+  });
+}
+function openShortcutsModal() {
+  openModal('キーボードショートカット');
+  const rows = [
+    ['再生／一時停止', '<kbd>Space</kbd><kbd>K</kbd>'],
+    ['5秒戻る／進む', '<kbd>J</kbd><kbd>L</kbd>'],
+    ['ミュート切替', '<kbd>M</kbd>'],
+    ['次の曲／前の曲', '<kbd>N</kbd><kbd>P</kbd>'],
+    ['キューを開く', '<kbd>Q</kbd>'],
+    ['検索にフォーカス', '<kbd>/</kbd><kbd>Ctrl/⌘ K</kbd>'],
+    ['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>'],
+    ['マウスサイドボタン', '戻る／進む'],
+    ['閉じる', '<kbd>Esc</kbd>'],
+    ['この一覧', '<kbd>?</kbd>']
+  ];
+  const table = document.createElement('table');
+  table.className = 'shortcut-table';
+  for (const [label, keys] of rows) {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td');
+    td1.textContent = label;
+    const td2 = document.createElement('td');
+    td2.innerHTML = keys;
+    tr.append(td1, td2);
+    table.appendChild(tr);
+  }
+  els.modalBody.appendChild(table);
+  const actions = actionRow(els.modalBody);
+  modalButton(actions, '閉じる', 'primary', () => closeModal());
+}
+els.pageManageBtn.addEventListener('click', () => openPlaylistManageModal());
+els.newPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
+els.sidebarNewPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
 
 function makeRow(item, index, opts = {}) {
   const btn = document.createElement('div');
@@ -814,6 +1078,13 @@ function renderSettingsPage() {
   apiPortSel.value = String(st.apiPort || 26538);
   apiPortSel.addEventListener('change', () => { st.apiPort = Number(apiPortSel.value); save({ apiPort: st.apiPort }); });
   apiPortRow.appendChild(apiPortSel);
+  const shortcutsRow = row(general, 'キーボードショートカット');
+  const shortcutsBtn = document.createElement('button');
+  shortcutsBtn.type = 'button';
+  shortcutsBtn.className = 'chip';
+  shortcutsBtn.textContent = '一覧を表示';
+  shortcutsBtn.addEventListener('click', () => openShortcutsModal());
+  shortcutsRow.appendChild(shortcutsBtn);
   toggle(general, '歌詞を自動で追従スクロール', st.lyricsAutoScroll !== false, (v) => { st.lyricsAutoScroll = v; save({ lyricsAutoScroll: v }); });
   slider(general, '歌詞のフォントサイズ', 12, 22, 1, st.lyricsFontSize || 15, (v) => `${v}px`, (v) => { st.lyricsFontSize = v; applyLyricsSize(v); save({ lyricsFontSize: v }); });
   const accentRow = row(general, 'アクセントカラー（手動）');
@@ -904,6 +1175,8 @@ function renderPage(page) {
     els.pageShuffle.onclick = null;
   }
   els.libraryChips.hidden = page.kind !== 'library';
+  updateManageBtn();
+  if (page.kind === 'playlist') refreshMyPlaylists();
   if (page.kind === 'settings') {
     renderSettingsPage();
     return;
@@ -986,6 +1259,7 @@ async function openPage(title, factory, opts = {}) {
   els.pageThumb.style.display = 'none';
   els.pagePlayAll.hidden = true;
   els.pageShuffle.hidden = true;
+  els.pageManageBtn.hidden = true;
   els.libraryChips.hidden = true;
   els.homeExtras.hidden = true;
   els.pageHero.classList.remove('artist-hero');
@@ -1456,7 +1730,11 @@ async function renderQueuePanelContent() {
     officialBox.textContent = '';
     return;
   }
-  const items = (res.page.sections || []).flatMap((s) => s.items || []);
+  // When our seeded queue (play-next insertion) already carries the guest
+  // queue remainder, don't show the same tracks again as the official list.
+  const customIds = new Set((panelCustomItems || []).map((i) => i.id));
+  const items = (res.page.sections || []).flatMap((s) => s.items || [])
+    .filter((i) => !customIds.has(i.id));
   officialBox.textContent = '';
   if (items.length) {
     const h = document.createElement('h3');
@@ -1682,6 +1960,7 @@ function loadSidebarPlaylists() {
   }).catch(() => {});
 }
 loadSidebarPlaylists();
+refreshMyPlaylists();
 
 /* ---------------- controls ---------------- */
 async function playNextAction() {
@@ -1762,6 +2041,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'n') playNextAction();
   else if (k === 'p') window.lunar.prev();
   else if (k === 'q') openQueuePanel();
+  else if (e.key === '?') openShortcutsModal();
   else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
 });
 els.artist.addEventListener('click', async () => {
@@ -1787,6 +2067,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key !== 'Escape') return;
+  if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return; }
   if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return; }
   if (!els.searchSuggest.hidden) { hideSuggestions(); return; }
   if (panelType) { closeSidePanel(); return; }

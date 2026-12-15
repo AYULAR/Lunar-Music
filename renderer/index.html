@@ -37,7 +37,7 @@
       </button>
     </nav>
     <div class="sidebar-playlists" id="sidebarPlaylists" hidden>
-      <div class="sidebar-sec-title">プレイリスト</div>
+      <div class="sidebar-sec-title">プレイリスト <button id="sidebarNewPlaylistBtn" class="sidebar-add-btn" type="button" title="新しいプレイリスト" aria-label="新しいプレイリスト">＋</button></div>
       <div id="sidebarPlaylistItems"></div>
     </div>
     <div class="sidebar-foot">Unofficial client</div>
@@ -159,6 +159,7 @@
           <div class="page-actions">
             <button id="pagePlayAll" class="play-all-btn" hidden>▶ Play</button>
             <button id="pageShuffle" class="glass-btn shuffle-btn" hidden>⇄ Shuffle</button>
+            <button id="pageManageBtn" class="glass-btn" hidden>管理</button>
           </div>
         </div>
       </div>
@@ -172,6 +173,7 @@
         <button class="chip" data-kind="album">アルバム</button>
         <button class="chip" data-kind="artist">アーティスト</button>
         <button class="chip" data-kind="song">曲</button>
+        <button id="newPlaylistBtn" class="chip" type="button">＋ 新規プレイリスト</button>
       </div>
       <div id="pageSections" class="page-sections"></div>
     </section>
@@ -190,6 +192,17 @@
     <div id="sidePanelBody" class="side-panel-body"></div>
   </aside>
   <div id="contextMenu" class="context-menu" hidden></div>
+  <div id="modalOverlay" class="modal-overlay" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 id="modalTitle"></h3>
+        <button id="modalClose" class="ghost-btn" title="閉じる" aria-label="閉じる">
+          <svg viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z"/></svg>
+        </button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
   <div id="trackToast" class="track-toast" hidden>
     <img id="toastArt" alt="">
     <span class="mini-meta">
