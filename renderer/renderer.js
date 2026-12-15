@@ -703,11 +703,13 @@ function openContextMenu(item, anchor, pos) {
     add('ラジオを開始', () => { optimisticPlay(item); window.lunar.playVideo(item.id, `RDAMVM${item.id}`, serializeQueueItem(item)); });
     add('次に再生', async () => {
       panelQueue = await window.lunar.playNextQueue(serializeQueueItem(item));
+      queueFlashId = item.id;
       showToast({ title: '次に再生に追加しました', artist: item.title, artwork: item.thumbnail });
       if (panelType === 'queue') renderQueuePanelContent();
     });
     add('キューに追加', async () => {
       panelQueue = await window.lunar.enqueueQueue(serializeQueueItem(item));
+      queueFlashId = item.id;
       showToast({ title: 'キューに追加しました', artist: item.title, artwork: item.thumbnail });
       if (panelType === 'queue') renderQueuePanelContent();
     });
@@ -718,6 +720,7 @@ function openContextMenu(item, anchor, pos) {
     if (panelType === 'queue' && qDispIdx > panelCurrentIndex) {
       add('先頭に移動', async () => {
         panelQueue = await window.lunar.moveQueueFront(item.id).catch(() => panelQueue);
+        queueFlashId = item.id;
         renderQueuePanelContent();
       });
       add('キューから削除', async () => {
@@ -2254,8 +2257,89 @@ function makeCurrentQueueRow(item) {
 // current track in place, then upcoming tracks) and scrolling the current
 // track into view. Drag-reorder applies to upcoming rows of the seeded
 // queue; in guest mode the list is display-only.
+let queueFlashId = '';
+let queueScrollToCurrentPending = false;
+let lastQueueSig = '';
+function attachQueueDrag(row, fromIndex, wrap) {
+  row.classList.add('queue-draggable');
+  row.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const startY = e.clientY;
+    const rect0 = row.getBoundingClientRect();
+    let dragging = false;
+    let placeholder = null;
+    const suppressClick = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+    const cleanupListeners = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+    const resetVisual = () => {
+      if (placeholder) placeholder.remove();
+      row.classList.remove('queue-row-dragging');
+      row.style.cssText = '';
+    };
+    const onMove = (ev) => {
+      const dy = ev.clientY - startY;
+      if (!dragging && Math.abs(dy) < 6) return;
+      if (!dragging) {
+        dragging = true;
+        placeholder = document.createElement('div');
+        placeholder.className = 'queue-drop-placeholder';
+        placeholder.style.height = `${rect0.height}px`;
+        placeholder.style.pointerEvents = 'none';
+        row.after(placeholder);
+        row.classList.add('queue-row-dragging');
+        row.style.width = `${rect0.width}px`;
+        row.style.position = 'fixed';
+        row.style.left = `${rect0.left}px`;
+        row.style.top = `${rect0.top}px`;
+        row.style.margin = '0';
+        row.style.pointerEvents = 'none';
+        document.addEventListener('click', suppressClick, true);
+      }
+      row.style.transform = `translateY(${dy}px) scale(1.01)`;
+      const candidates = Array.from(wrap.children).filter((el) => el.dataset && el.dataset.cidx !== undefined && el !== row);
+      let inserted = false;
+      for (const sib of candidates) {
+        const r = sib.getBoundingClientRect();
+        if (ev.clientY < r.top + r.height / 2) { wrap.insertBefore(placeholder, sib); inserted = true; break; }
+      }
+      if (!inserted) wrap.appendChild(placeholder);
+    };
+    const onUp = async () => {
+      cleanupListeners();
+      setTimeout(() => document.removeEventListener('click', suppressClick, true), 80);
+      if (!dragging) return;
+      let insertIdx = 0;
+      for (const el of wrap.children) {
+        if (el === placeholder) break;
+        if (el !== row && el.classList && el.classList.contains('search-row')) insertIdx++;
+      }
+      resetVisual();
+      const items = panelQueue.items.slice();
+      const moved = items.splice(fromIndex, 1)[0];
+      if (!moved) return;
+      const finalIdx = Math.min(insertIdx, items.length);
+      if (finalIdx === fromIndex) return;
+      items.splice(finalIdx, 0, moved);
+      queueFlashId = moved.id;
+      panelQueue = await window.lunar.setCustomQueue({ items, index: panelQueue.index });
+      renderQueuePanelContent();
+    };
+    const onCancel = () => {
+      cleanupListeners();
+      document.removeEventListener('click', suppressClick, true);
+      if (dragging) resetVisual();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  });
+}
 function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   panelCurrentIndex = currentIndex;
+  const prevScroll = els.sidePanelBody.scrollTop;
   container.textContent = '';
   const head = document.createElement('div');
   head.className = 'section-head';
@@ -2277,58 +2361,71 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   container.appendChild(head);
   const wrap = document.createElement('div');
   wrap.className = 'section-items';
+  let flashRow = null;
   rows.forEach((item, i) => {
     const row = i === currentIndex ? makeCurrentQueueRow(item) : makeRow(item, i);
+    if (queueFlashId && item.id === queueFlashId) {
+      row.classList.add('queue-flash');
+      flashRow = row;
+    }
     if (customActive && i > currentIndex) {
-      row.draggable = true;
       row.dataset.cidx = String(i);
       row.title = 'ドラッグで並べ替え';
-      row.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('text/plain', String(i));
-        e.dataTransfer.effectAllowed = 'move';
-      });
-      row.addEventListener('dragover', (e) => e.preventDefault());
-      row.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        const from = Number(e.dataTransfer.getData('text/plain'));
-        if (Number.isNaN(from) || from === i || from <= currentIndex || i <= currentIndex) return;
-        const moved = panelQueue.items.splice(from, 1)[0];
-        panelQueue.items.splice(i, 0, moved);
-        panelQueue = await window.lunar.setCustomQueue({ items: panelQueue.items, index: panelQueue.index });
-        renderQueuePanelContent();
-      });
+      attachQueueDrag(row, i, wrap);
     }
     wrap.appendChild(row);
   });
+  if (queueFlashId) queueFlashId = '';
   container.appendChild(wrap);
-  if (currentIndex >= 0 && rows[currentIndex]) {
-    requestAnimationFrame(() => {
-      const cur = wrap.children[currentIndex];
-      if (!cur) return;
-      const bodyRect = els.sidePanelBody.getBoundingClientRect();
-      const rowRect = cur.getBoundingClientRect();
-      els.sidePanelBody.scrollTop += rowRect.top - bodyRect.top - 90;
-    });
-  }
+  const currentRow = currentIndex >= 0 ? wrap.children[currentIndex] : null;
+  return { prevScroll, flashRow, currentRow };
 }
 async function renderQueuePanelContent() {
   const seq = ++panelSeq;
-  els.sidePanelBody.textContent = '';
   const qs = await window.lunar.getCustomQueue().catch(() => null);
   if (qs && Array.isArray(qs.items)) panelQueue = qs;
   if (seq !== panelSeq || panelType !== 'queue') return;
-  const box = document.createElement('div');
-  els.sidePanelBody.appendChild(box);
+  const scrollToCurrent = queueScrollToCurrentPending;
+  queueScrollToCurrentPending = false;
+  const applyScroll = (info) => {
+    requestAnimationFrame(() => {
+      const body = els.sidePanelBody;
+      const centerRow = (rowEl) => {
+        if (!rowEl) return;
+        const bodyRect = body.getBoundingClientRect();
+        const rowRect = rowEl.getBoundingClientRect();
+        body.scrollTop += rowRect.top - bodyRect.top - 90;
+      };
+      if (info && info.flashRow) centerRow(info.flashRow);
+      else if (scrollToCurrent && info && info.currentRow) centerRow(info.currentRow);
+      else if (info) body.scrollTop = info.prevScroll;
+    });
+  };
+  const swapIn = (rows, currentIndex, customActive) => {
+    const sig = `${customActive}|${currentIndex}|${rows.map((i) => i.id).join(',')}`;
+    const hasContent = !!els.sidePanelBody.querySelector('.section-block');
+    if (sig === lastQueueSig && hasContent && !queueFlashId && !scrollToCurrent) return;
+    lastQueueSig = sig;
+    const box = document.createElement('div');
+    const info = renderUnifiedQueue(box, rows, currentIndex, customActive);
+    els.sidePanelBody.textContent = '';
+    els.sidePanelBody.appendChild(box);
+    applyScroll(info);
+  };
   if (!currentVideoId) {
-    if (panelQueue.items.length) renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
+    if (panelQueue.items.length) swapIn(panelQueue.items, panelQueue.index, panelQueue.index >= 0);
     return;
   }
-  renderSkeletons(box, 6);
+  if (!els.sidePanelBody.querySelector('.section-block')) {
+    const skel = document.createElement('div');
+    els.sidePanelBody.textContent = '';
+    els.sidePanelBody.appendChild(skel);
+    renderSkeletons(skel, 6);
+  }
   const res = await window.lunar.getQueue(currentVideoId);
   if (seq !== panelSeq || panelType !== 'queue') return;
   if (!res.ok) {
     els.sidePanelStatus.textContent = `読み込みに失敗しました: ${res.error}`;
-    box.textContent = '';
     return;
   }
   const official = (res.page.sections || []).flatMap((s) => s.items || []);
@@ -2336,10 +2433,9 @@ async function renderQueuePanelContent() {
   const seeded = panelQueue.index >= 0 && panelQueue.items.length > 0
     && panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id === currentVideoId;
   if (seeded) {
-    renderUnifiedQueue(box, panelQueue.items, panelQueue.index, true);
+    swapIn(panelQueue.items, panelQueue.index, true);
   } else {
-    const curIdx = official.findIndex((i) => i.id === currentVideoId);
-    renderUnifiedQueue(box, official, curIdx, false);
+    swapIn(official, official.findIndex((i) => i.id === currentVideoId), false);
   }
 }
 async function openQueuePanel() {
@@ -2352,10 +2448,17 @@ async function openQueuePanel() {
     if (panelQueue.items.length) {
       const box = document.createElement('div');
       els.sidePanelBody.appendChild(box);
-      renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
+      const info = renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
+      if (info && info.currentRow) {
+        requestAnimationFrame(() => {
+          const body = els.sidePanelBody;
+          body.scrollTop += info.currentRow.getBoundingClientRect().top - body.getBoundingClientRect().top - 90;
+        });
+      }
     }
     return;
   }
+  queueScrollToCurrentPending = true;
   renderQueuePanelContent();
 }
 async function openLyricsPanel() {
@@ -2430,6 +2533,10 @@ window.lunar.onState((s) => {
   if (s.videoId && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
+    if (panelType === 'queue') {
+      queueScrollToCurrentPending = true;
+      renderQueuePanelContent();
+    }
     // On auto-advance the first packet for the new track can still carry
     // the previous track's MediaSession title; toasting that shows the
     // wrong song for 4.5s. Defer until the title actually changes.
@@ -2618,6 +2725,7 @@ async function playNextAction() {
   const r = await window.lunar.next().catch(() => null);
   if (r && r.custom && r.item) {
     optimisticPlay(r.item);
+    queueScrollToCurrentPending = true;
     if (panelType === 'queue') renderQueuePanelContent();
   }
 }
