@@ -981,10 +981,9 @@ function openContextMenu(item, anchor, pos) {
       });
     }
     add('ダウンロード', async () => {
-      const st = els.downloadStatus;
-      if (st) st.textContent = 'ダウンロード中…';
+      setDownloadStatus('ダウンロード中…');
       const res = await window.lunar.downloadTrack(item.id).catch((err) => ({ ok: false, error: err.message }));
-      if (st) st.textContent = res.ok ? `保存しました: ${res.dir}` : `ダウンロード失敗: ${res.error || ''}`;
+      setDownloadStatus(res.ok ? `保存しました: ${res.dir}` : `ダウンロード失敗: ${res.error || ''}`, { autoClear: res.ok });
       showToast({
         title: res.ok ? 'ダウンロード完了' : 'ダウンロード失敗',
         artist: res.ok ? item.title : (res.error || item.title),
@@ -1008,8 +1007,7 @@ function openContextMenu(item, anchor, pos) {
         ? `https://music.youtube.com/playlist?list=${item.id}`
         : `https://music.youtube.com/channel/${item.id}`;
     try { await navigator.clipboard.writeText(url); } catch { /* clipboard unavailable */ }
-    const st = els.downloadStatus;
-    if (st) st.textContent = 'リンクをコピーしました';
+    setDownloadStatus('リンクをコピーしました', { autoClear: true });
   });
   if (pos) {
     const mh = menu.offsetHeight || 240;
@@ -3465,21 +3463,34 @@ els.lyricsBtn.addEventListener('click', () => openLyricsPanel());
 els.sidePanelClose.addEventListener('click', closeSidePanel);
 els.sidePanelBody.addEventListener('wheel', () => { lyricsManualAt = Date.now(); }, { passive: true });
 
+let downloadStatusTimer = null;
+function setDownloadStatus(text, { autoClear = false } = {}) {
+  const st = els.downloadStatus;
+  if (!st) return;
+  if (downloadStatusTimer) { clearTimeout(downloadStatusTimer); downloadStatusTimer = null; }
+  st.textContent = text;
+  if (autoClear && text) {
+    downloadStatusTimer = setTimeout(() => {
+      downloadStatusTimer = null;
+      if (els.downloadStatus) els.downloadStatus.textContent = '';
+    }, 5000);
+  }
+}
 els.playerDownloadBtn.addEventListener('click', async () => {
   if (!currentVideoId) {
-    els.downloadStatus.textContent = '曲を選んでください';
+    setDownloadStatus('曲を選んでください');
     return;
   }
   els.playerDownloadBtn.disabled = true;
-  els.downloadStatus.textContent = 'ダウンロードを開始しています…';
+  setDownloadStatus('ダウンロードを開始しています…');
   const res = await window.lunar.downloadCurrent().catch((err) => ({ ok: false, error: err.message }));
   els.playerDownloadBtn.disabled = false;
-  els.downloadStatus.textContent = res.ok
+  setDownloadStatus(res.ok
     ? `保存しました: ${res.dir}`
-    : `ダウンロード失敗: ${res.error || '不明なエラー'}`;
+    : `ダウンロード失敗: ${res.error || '不明なエラー'}`, { autoClear: res.ok });
 });
 window.lunar.onDownloadProgress((p) => {
-  if (p < 100) els.downloadStatus.textContent = `ダウンロード中… ${Math.round(p)}%`;
+  if (p < 100) setDownloadStatus(`ダウンロード中… ${Math.round(p)}%`);
 });
 
 /* Optional deep link for testing: ?view=home|library. Default: home. */
