@@ -154,6 +154,7 @@ let vizResponse = 65;
 let vizContrast = 1.15;
 let vizCeiling = 1.0;
 let vizColorMode = 'accent';
+let vizStyle = 'bars';
 let vizCustomColor = [192, 95, 142];
 let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
@@ -217,6 +218,7 @@ function applyVizParams(st) {
   if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
   if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
   if (st.vizColorMode === 'gaming' || st.vizColorMode === 'accent' || st.vizColorMode === 'custom') vizColorMode = st.vizColorMode;
+  if (st.vizStyle === 'wave' || st.vizStyle === 'bars') vizStyle = st.vizStyle;
   if (typeof st.vizCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(st.vizCustomColor)) {
     vizCustomColor = [1, 3, 5].map((i) => parseInt(st.vizCustomColor.slice(i, i + 2), 16));
   }
@@ -398,7 +400,52 @@ function drawVizCanvas(dtMs) {
   grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : '.9'})`);
   grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.75' : '.6'})`);
   grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.55' : '.45'})`);
-  ctx.fillStyle = grad;
+    ctx.fillStyle = grad;
+  if (vizStyle === 'wave') {
+    const pts = [];
+    for (let i = 0; i < bars; i++) {
+      const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
+      const pos = (i / Math.max(1, bars - 1)) * (VIZ_BANDS - 1);
+      const loI = Math.floor(pos);
+      const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
+      const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
+      const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
+      pts.push({ x: left + (availW * i) / Math.max(1, bars - 1), y: vizCanvasH - Math.max(2, v * maxH) });
+    }
+    const traceWave = (arr, close) => {
+      const p = (idx) => arr[Math.max(0, Math.min(arr.length - 1, idx))];
+      ctx.beginPath();
+      ctx.moveTo(arr[0].x, arr[0].y);
+      for (let i = 0; i < arr.length - 1; i++) {
+        const p0 = p(i - 1), p1 = p(i), p2 = p(i + 1), p3 = p(i + 2);
+        ctx.bezierCurveTo(
+          p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+          p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+          p2.x, p2.y
+        );
+      }
+      if (close) {
+        ctx.lineTo(arr[arr.length - 1].x, vizCanvasH);
+        ctx.lineTo(arr[0].x, vizCanvasH);
+        ctx.closePath();
+      }
+    };
+    traceWave(pts, true);
+    ctx.fill();
+    const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
+    const cA = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.45)), Math.min(0.75, baseLight * 1.05));
+    const cB = hslToRgb(baseHue + 55, Math.min(1, Math.max(baseSat * 1.15, 0.45)), 0.6);
+    const cC = hslToRgb(baseHue + 110, Math.min(1, Math.max(baseSat * 1.1, 0.45)), Math.min(0.8, baseLight + 0.15));
+    crestGrad.addColorStop(0, `rgba(${cA[0]}, ${cA[1]}, ${cA[2]}, .85)`);
+    crestGrad.addColorStop(0.55, `rgba(${cB[0]}, ${cB[1]}, ${cB[2]}, .8)`);
+    crestGrad.addColorStop(1, `rgba(${cC[0]}, ${cC[1]}, ${cC[2]}, .75)`);
+    traceWave(pts, false);
+    ctx.strokeStyle = crestGrad;
+    ctx.lineWidth = Math.max(1.5, vizCanvasW * 0.0016);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  } else {
+ctx.fillStyle = grad;
   for (let i = 0; i < bars; i++) {
     const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
     const pos = (i / (bars - 1)) * (VIZ_BANDS - 1);
@@ -424,6 +471,7 @@ function drawVizCanvas(dtMs) {
     ctx.fillStyle = `rgba(${tintRgb[0]}, ${tintRgb[1]}, ${tintRgb[2]}, ${isGaming ? '.35' : '.28'})`;
     ctx.fill();
     ctx.fillStyle = grad;
+  }
   }
   // Slow drifting dust motes (ambient second-screen feel), dt-based so
   // their speed no longer depends on the frame rate.
@@ -1634,6 +1682,15 @@ function renderSettingsPage() {
     colorRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.mode === 'custom'));
   });
   colorRow.appendChild(customColorInp);
+  const styleRow = row(viz, '表示方式');
+  for (const [mode, label] of [['bars', 'バー'], ['wave', '波']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + ((st.vizStyle || 'bars') === mode ? ' active' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => { st.vizStyle = mode; save({ vizStyle: mode }); applyVizParams(st); renderSettingsPage(); });
+    styleRow.appendChild(b);
+  }
   const vizManual = () => {
     st.vizPreset = 'custom';
     vizPresetRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
