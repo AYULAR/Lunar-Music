@@ -486,6 +486,9 @@ function modalButton(parent, label, cls, fn) {
 /* ---------------- own playlists ---------------- */
 let myPlaylists = [];
 let myPlaylistIds = new Set();
+// Playlists created this session may take a while to show up in the server
+// library listing; keep them locally so they appear in the UI immediately.
+let localPlaylists = [];
 function barePlId(id) {
   const s = String(id || '');
   return s.startsWith('VLPL') ? s.slice(2) : s;
@@ -493,8 +496,10 @@ function barePlId(id) {
 async function refreshMyPlaylists() {
   const res = await window.lunar.listMyPlaylists().catch(() => null);
   if (res && res.ok && Array.isArray(res.items)) {
-    myPlaylists = res.items;
-    myPlaylistIds = new Set(res.items.map((i) => barePlId(i.id)));
+    const serverIds = new Set(res.items.map((i) => barePlId(i.id)));
+    localPlaylists = localPlaylists.filter((lp) => !serverIds.has(barePlId(lp.id)));
+    myPlaylists = [...res.items, ...localPlaylists];
+    myPlaylistIds = new Set(myPlaylists.map((i) => barePlId(i.id)));
   }
   updateManageBtn();
   return myPlaylists;
@@ -554,6 +559,9 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
       status.textContent = `作成できませんでした: ${(res && res.error) || ''}`;
       status.className = 'modal-status error';
       return;
+    }
+    if (res.id && !localPlaylists.some((lp) => barePlId(lp.id) === barePlId(res.id))) {
+      localPlaylists.push({ id: res.id, title, thumbnail: '' });
     }
     closeModal();
     showToast({ title: 'プレイリストを作成しました', artist: title, artwork: (prefillMeta && prefillMeta.thumbnail) || '' });
@@ -627,6 +635,9 @@ function openPlaylistManageModal() {
     if (res && res.ok) {
       els.pageTitle.textContent = name;
       currentNav = { ...currentNav, title: name };
+      for (const lp of localPlaylists) {
+        if (barePlId(lp.id) === barePlId(currentNav.id)) lp.title = name;
+      }
       closeModal();
       showToast({ title: '名前を変更しました', artist: name, artwork: '' });
       refreshPlaylistsUI();
@@ -646,6 +657,7 @@ function openPlaylistManageModal() {
     delBtn.disabled = true;
     const res = await window.lunar.deletePlaylist(currentNav.id).catch((err) => ({ ok: false, error: err.message }));
     if (res && res.ok) {
+      localPlaylists = localPlaylists.filter((lp) => barePlId(lp.id) !== barePlId(currentNav.id));
       closeModal();
       showToast({ title: 'プレイリストを削除しました', artist: nameInp.value, artwork: '' });
       backView();
@@ -1222,6 +1234,12 @@ function renderPage(page) {
   }
   if (page.kind === 'library') {
     libraryItems = (page.sections || []).flatMap((s) => s.items || []);
+    const libSeen = new Set(libraryItems.map((i) => barePlId(i.id)));
+    for (const lp of localPlaylists) {
+      if (!libSeen.has(barePlId(lp.id))) {
+        libraryItems.push({ kind: 'playlist', id: lp.id, title: lp.title, thumbnail: lp.thumbnail || '', subtitle: 'プレイリスト' });
+      }
+    }
     renderLibraryFilter('all', true);
     return;
   }
@@ -1951,10 +1969,14 @@ function loadSidebarPlaylists() {
   window.lunar.getLibrary().then((res) => {
     if (!res || !res.ok || !res.page) return;
     const items = (res.page.sections || []).flatMap((s) => s.items || [])
-      .filter((i) => i.kind === 'playlist').slice(0, 14);
+      .filter((i) => i.kind === 'playlist');
+    const seenIds = new Set(items.map((i) => barePlId(i.id)));
+    for (const lp of localPlaylists) {
+      if (!seenIds.has(barePlId(lp.id))) items.push({ kind: 'playlist', id: lp.id, title: lp.title, thumbnail: lp.thumbnail || '' });
+    }
     if (!items.length) return;
     els.sidebarPlaylistItems.textContent = '';
-    items.forEach((item) => {
+    items.slice(0, 16).forEach((item) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'sidebar-playlist-item';
