@@ -146,8 +146,10 @@ function applyReduceMotion(on) {
 }
 let visualizerSetting = true;
 let vizTarget = { bass: 0, level: 0 };
+let vizSamples = [];
 let vizCurrent = { bass: 0, level: 0 };
 let vizRaf = null;
+let vizLastT = 0;
 function setVizVars(bass, level) {
   const de = document.documentElement.style;
   de.setProperty('--viz-bass', bass.toFixed(3));
@@ -155,13 +157,16 @@ function setVizVars(bass, level) {
 }
 function vizLoop() {
   vizRaf = requestAnimationFrame(vizLoop);
-  const k = 0.5;
+  const now = performance.now();
+  const dt = vizLastT ? Math.min(100, now - vizLastT) : 16;
+  vizLastT = now;
+  const k = 1 - Math.exp(-dt / 90);
   vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
   vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
   setVizVars(vizCurrent.bass, vizCurrent.level);
   if (document.body.classList.contains('expanded')) {
     sizeVizCanvas();
-    drawVizCanvas();
+    drawVizCanvas(dt);
   }
 }
 function syncVizState() {
@@ -174,6 +179,7 @@ function syncVizState() {
     vizRaf = null;
     vizTarget = { bass: 0, level: 0 };
     vizCurrent = { bass: 0, level: 0 };
+    vizSamples.length = 0;
     setVizVars(0, 0);
   }
 }
@@ -181,16 +187,34 @@ function applyVisualizer(on) {
   visualizerSetting = !!on;
   syncVizState();
 }
+const VIZ_BANDS = 48;
+function vizResample(src) {
+  const out = new Float32Array(VIZ_BANDS);
+  if (!src || !src.length) return out;
+  for (let i = 0; i < VIZ_BANDS; i++) {
+    const pos = (i / (VIZ_BANDS - 1)) * (src.length - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.min(src.length - 1, lo + 1);
+    out[i] = src[lo] + (src[hi] - src[lo]) * (pos - lo);
+  }
+  return out;
+}
 window.lunar.onVisualizer((lv) => {
   if (!visualizerSetting || reduceMotionSetting || !lv) return;
-  const bands = lv.bands || [];
-  vizTarget.bass = bands[0] || 0;
-  vizTarget.level = bands.reduce((a, b) => a + b, 0) / Math.max(1, bands.length);
-  vizTarget.bands = bands;
+  const bands = vizResample(lv.bands || []);
+  vizSamples.push({ bands, at: performance.now() });
+  if (vizSamples.length > 2) vizSamples.splice(0, vizSamples.length - 2);
+  vizTarget.bass = (bands[0] + bands[1] + bands[2] + bands[3]) / 4;
+  let sum = 0;
+  for (let i = 0; i < bands.length; i++) sum += bands[i];
+  vizTarget.level = sum / bands.length;
 });
 const vizCanvas = document.getElementById('vizCanvas');
 const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
-let vizBandCurrent = new Array(48).fill(0);
+let vizBandCurrent = new Float32Array(VIZ_BANDS);
+let vizSmooth = new Float32Array(VIZ_BANDS);
+let vizSmoothTmp = new Float32Array(VIZ_BANDS);
+let vizGhosts = [];
 let vizParticles = [];
 let vizCanvasW = 0;
 let vizCanvasH = 0;
@@ -205,15 +229,40 @@ function sizeVizCanvas() {
   }
 }
 window.addEventListener('resize', sizeVizCanvas);
-function drawVizCanvas() {
+function drawVizCanvas(dtMs) {
   if (!vizCtx || !vizCanvasW) return;
-  const bands = vizTarget.bands || [];
-  const bars = vizBandCurrent.length;
-  for (let i = 0; i < bars; i++) {
-    const bi = Math.min(15, Math.floor(Math.pow(i / (bars - 1), 1.6) * 16));
-    const target = bands[bi] || 0;
-    vizBandCurrent[i] += (target - vizBandCurrent[i]) * 0.45;
+  const dt = dtMs || 16;
+  const now = performance.now();
+  // Interpolate between the two newest samples (played back over the
+  // following interval), then chase with dt-corrected attack/release
+  // smoothing — motion glides at display rate instead of stepping at
+  // the sample rate.
+  if (vizSamples.length) {
+    const s1 = vizSamples[vizSamples.length - 1];
+    const s0 = vizSamples.length > 1 ? vizSamples[vizSamples.length - 2] : s1;
+    const span = Math.max(8, s1.at - s0.at);
+    const t = Math.min(1, Math.max(0, (now - s1.at) / span));
+    for (let i = 0; i < VIZ_BANDS; i++) {
+      const tv = s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t;
+      const cur = vizBandCurrent[i];
+      const tau = tv > cur ? 50 : 170;
+      vizBandCurrent[i] = cur + (tv - cur) * (1 - Math.exp(-dt / tau));
+    }
   }
+  // Spatial smoothing (two [1 2 1] passes) so neighbouring bands blend
+  // into one continuous surface instead of a fence of columns.
+  for (let pass = 0; pass < 2; pass++) {
+    const srcArr = pass === 0 ? vizBandCurrent : vizSmoothTmp;
+    const dstArr = pass === 0 ? vizSmoothTmp : vizSmooth;
+    for (let i = 0; i < VIZ_BANDS; i++) {
+      const a = srcArr[Math.max(0, i - 1)];
+      const b = srcArr[i];
+      const c = srcArr[Math.min(VIZ_BANDS - 1, i + 1)];
+      dstArr[i] = (a + 2 * b + c) / 4;
+    }
+  }
+  vizGhosts.push(Float32Array.from(vizSmooth));
+  if (vizGhosts.length > 12) vizGhosts.shift();
   const rgb = document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250';
   const ctx = vizCtx;
   ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
@@ -221,67 +270,121 @@ function drawVizCanvas() {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  // Smooth spectral wave (filled area + glowing crest) instead of bars:
-  // reads as an aurora silhouette, not a fence of sticks.
-  const maxH = vizCanvasH * 0.4;
-  const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${rgb}, .5)`);
-  grad.addColorStop(0.55, `rgba(${rgb}, .2)`);
-  grad.addColorStop(1, `rgba(${rgb}, 0)`);
-  const pts = vizBandCurrent.map((v, i) => ({
-    x: left + (availW * (i + 0.5)) / bars,
-    y: vizCanvasH - Math.max(2, v * maxH)
-  }));
-  const traceWave = (close) => {
-    ctx.beginPath();
-    if (close) ctx.moveTo(left, vizCanvasH);
-    ctx.moveTo(pts[0].x, pts[0].y);
-    if (close) ctx.lineTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) / 2;
-      const my = (pts[i].y + pts[i + 1].y) / 2;
-      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+  // Aurora-horizon design: a filled spectral surface on a horizon line,
+  // a lagged ghost ribbon behind it, a faint reflection below, and a
+  // bass-driven glow pooling under the horizon. Catmull-Rom splines
+  // keep the crest a smooth ribbon, never a row of segments.
+  const baseY = vizCanvasH * 0.88;
+  const maxH = vizCanvasH * 0.36;
+  const idle = 1 - vizCurrent.level;
+  const heightAt = (arr, i, scale) => {
+    const breathe = 0.018 + 0.012 * Math.sin(now * 0.0011 + i * 0.42);
+    const v = Math.min(1, Math.max(0, arr[i]) + breathe * idle);
+    return Math.max(1.5, Math.pow(v, 1.12) * maxH * scale);
+  };
+  const makePts = (arr, scale, flip) => {
+    const out = new Array(arr.length);
+    for (let i = 0; i < arr.length; i++) {
+      const h = heightAt(arr, i, scale);
+      out[i] = {
+        x: left + (availW * i) / (arr.length - 1),
+        y: flip ? baseY + h : baseY - h
+      };
     }
-    const last = pts[pts.length - 1];
-    ctx.lineTo(last.x, last.y);
+    return out;
+  };
+  const traceSmooth = (pts, close) => {
+    const p = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = p(i - 1), p1 = p(i), p2 = p(i + 1), p3 = p(i + 2);
+      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2.x, p2.y);
+    }
     if (close) {
-      ctx.lineTo(left + availW, vizCanvasH);
+      ctx.lineTo(pts[pts.length - 1].x, baseY);
+      ctx.lineTo(pts[0].x, baseY);
       ctx.closePath();
     }
   };
-  traceWave(true);
+  const hg = Math.max(2, vizCanvasH * 0.002);
+  // Bass glow pooling beneath the horizon.
+  const glowR = availW * 0.55;
+  const glow = ctx.createRadialGradient(left + availW / 2, baseY + glowR * 0.35, 0, left + availW / 2, baseY + glowR * 0.35, glowR);
+  glow.addColorStop(0, `rgba(${rgb}, ${(0.05 + vizCurrent.bass * 0.13).toFixed(3)})`);
+  glow.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = glow;
+  ctx.fillRect(left, baseY - glowR * 0.65, availW, glowR * 1.3);
+  // Ghost ribbon: the same surface ~200ms in the past, lower and fainter.
+  const ghost = vizGhosts[0];
+  if (ghost && ghost !== vizSmooth) {
+    const gpts = makePts(ghost, 0.62, false);
+    const ggrad = ctx.createLinearGradient(0, baseY, 0, baseY - maxH * 0.62);
+    ggrad.addColorStop(0, `rgba(${rgb}, .20)`);
+    ggrad.addColorStop(1, `rgba(${rgb}, 0)`);
+    traceSmooth(gpts, true);
+    ctx.fillStyle = ggrad;
+    ctx.fill();
+    traceSmooth(gpts, false);
+    ctx.strokeStyle = `rgba(${rgb}, .28)`;
+    ctx.lineWidth = Math.max(2, vizCanvasW * 0.002);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  // Reflection below the horizon.
+  const rpts = makePts(vizSmooth, 0.36, true);
+  const rgrad = ctx.createLinearGradient(0, baseY, 0, baseY + maxH * 0.36);
+  rgrad.addColorStop(0, `rgba(${rgb}, .14)`);
+  rgrad.addColorStop(1, `rgba(${rgb}, 0)`);
+  traceSmooth(rpts, true);
+  ctx.fillStyle = rgrad;
+  ctx.fill();
+  // Main surface.
+  const pts = makePts(vizSmooth, 1, false);
+  const grad = ctx.createLinearGradient(0, baseY, 0, baseY - maxH);
+  grad.addColorStop(0, `rgba(${rgb}, .5)`);
+  grad.addColorStop(0.55, `rgba(${rgb}, .2)`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  traceSmooth(pts, true);
   ctx.fillStyle = grad;
   ctx.fill();
   // Crest: soft glow pass + bright core line along the wave top.
-  traceWave(false);
-  ctx.strokeStyle = `rgba(${rgb}, .22)`;
-  ctx.lineWidth = Math.max(4, vizCanvasW * 0.004);
+  traceSmooth(pts, false);
+  ctx.strokeStyle = `rgba(${rgb}, .20)`;
+  ctx.lineWidth = Math.max(5, vizCanvasW * 0.0045);
   ctx.lineJoin = 'round';
   ctx.stroke();
-  traceWave(false);
-  ctx.strokeStyle = `rgba(${rgb}, .75)`;
-  ctx.lineWidth = Math.max(1.5, vizCanvasW * 0.0012);
+  traceSmooth(pts, false);
+  ctx.strokeStyle = `rgba(${rgb}, .7)`;
+  ctx.lineWidth = Math.max(1.4, vizCanvasW * 0.0011);
   ctx.stroke();
-  // Slow drifting dust motes over the bars (ambient second-screen feel).
+  // Horizon line.
+  ctx.fillStyle = `rgba(${rgb}, .20)`;
+  ctx.fillRect(left, baseY - hg / 2, availW, hg);
+  // Slow drifting dust motes (ambient second-screen feel), dt-based so
+  // their speed no longer depends on the frame rate.
   if (!vizParticles.length) {
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 30; i++) {
       vizParticles.push({
         fx: Math.random(),
         y: Math.random() * vizCanvasH,
-        r: (0.8 + Math.random() * 1.6) * dpr,
-        s: (0.12 + Math.random() * 0.3) * dpr,
+        r: (0.7 + Math.random() * 1.3) * dpr,
+        s: (5 + Math.random() * 13) * dpr,
         ph: Math.random() * Math.PI * 2
       });
     }
   }
-  const now = Date.now() / 1000;
+  const nowSec = now / 1000;
   for (const p of vizParticles) {
-    p.y -= p.s;
+    p.y -= p.s * (dt / 1000);
     if (p.y < -4) { p.y = vizCanvasH + 4; p.fx = Math.random(); }
-    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 0.9 + p.ph));
-    ctx.fillStyle = `rgba(${rgb}, ${(0.28 * tw).toFixed(3)})`;
+    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(nowSec * 0.9 + p.ph));
+    const sway = Math.sin(nowSec * 0.4 + p.ph) * 6 * dpr;
+    ctx.fillStyle = `rgba(${rgb}, ${(0.2 * tw).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(left + p.fx * availW, p.y, p.r, 0, Math.PI * 2);
+    ctx.arc(left + p.fx * availW + sway, p.y, p.r, 0, Math.PI * 2);
     ctx.fill();
   }
 }

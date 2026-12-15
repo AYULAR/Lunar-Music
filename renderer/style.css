@@ -159,7 +159,7 @@ body.viz-on.has-art #jacketBlur { opacity: calc(.5 + var(--viz-level, 0) * .45);
   pointer-events: none; opacity: 0; transition: opacity .6s ease;
 }
 body.expanded.viz-on #vizCanvas { opacity: .34; }
-body.light.expanded.viz-on #vizCanvas { opacity: .26; }
+body.light.expanded.viz-on #vizCanvas { opacity: .5; }
 #ambientClock {
   position: fixed; top: 62px; right: 26px; z-index: 3; text-align: right;
   pointer-events: none; opacity: 0; transition: opacity .8s ease;

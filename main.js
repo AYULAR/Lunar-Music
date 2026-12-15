@@ -270,10 +270,11 @@ function guestInstallVisualizer() {
     var d = new Uint8Array(g.an.frequencyBinCount);
     g.an.getByteFrequencyData(d);
     var raw = [];
-    var n = 16;
+    var n = 48;
+    var maxBin = Math.min(d.length, 800);
     for (var i = 0; i < n; i++) {
-      var lo = Math.floor(Math.pow(i + 1, 1.7));
-      var hi = Math.max(lo + 1, Math.floor(Math.pow(i + 2, 1.7)));
+      var lo = Math.max(1, Math.floor(Math.pow(maxBin, i / n)));
+      var hi = Math.max(lo + 1, Math.floor(Math.pow(maxBin, (i + 1) / n)));
       var sum = 0;
       var c = 0;
       for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
@@ -283,11 +284,11 @@ function guestInstallVisualizer() {
     // survives: bass towers, treble stays short — like a real spectrum.
     var rawMax = 0.12;
     for (var k = 0; k < raw.length; k++) { if (raw[k] > rawMax) rawMax = raw[k]; }
-    var peak = Math.max((window.__lunarVizPeak || 0) * 0.995, rawMax);
+    var peak = Math.max((window.__lunarVizPeak || 0) * 0.998, rawMax);
     window.__lunarVizPeak = peak;
     var bands = raw.map(function (v) {
       var norm = peak > 0 ? (v / peak) * 0.95 : 0;
-      return Math.round(Math.pow(norm, 0.8) * 100) / 100;
+      return Math.round(Math.pow(norm, 0.85) * 1000) / 1000;
     });
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
@@ -2369,7 +2370,7 @@ setInterval(() => {
       if (lv && win && !win.webContents.isDestroyed()) win.webContents.send('visualizer-levels', lv);
     }).catch(() => {});
   } catch { /* not ready yet */ }
-}, 150);
+}, 50);
 
 let sleepTimer = null; // { mode: 'minutes', deadline } | { mode: 'trackEnd' } | null
 let sleepPrevVideoId = '';
@@ -2426,9 +2427,12 @@ ipcMain.handle('sleep-timer:clear', () => {
 let nextUpSentFor = '';
 async function maybeSendNextUp() {
   const s = lastState;
-  if (!s || !s.videoId || !s.duration || s.paused || s.isAd) return;
+  if (!s || !s.videoId || !s.duration || s.isAd) return;
   const remain = s.duration - s.currentTime;
-  if (remain > 8 || remain < 0) return;
+  // Seeking back out of the announcement window re-arms it, so rewinding
+  // and letting the track end again shows NEXT a second time.
+  if (remain > 12 && nextUpSentFor === s.videoId) nextUpSentFor = '';
+  if (s.paused || remain > 8 || remain < 0) return;
   if (nextUpSentFor === s.videoId) return;
   let next = null;
   if (queueIndex >= 0 && queueList[queueIndex + 1]) {
