@@ -149,9 +149,12 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .art-glow {
   position: absolute; inset: 8% -4% -4% 8%;
   background: radial-gradient(closest-side, rgba(var(--accent-rgb), .55), transparent 72%);
-  filter: blur(28px);
+  filter: blur(28px) brightness(calc(1 + var(--viz-bass, 0) * .55));
   transition: background 1s ease;
+  transform: scale(calc(1 + var(--viz-bass, 0) * .1));
 }
+body.viz-on.has-art #jacketBlur { opacity: calc(.55 + var(--viz-level, 0) * .35); }
+#sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
 .art-frame {

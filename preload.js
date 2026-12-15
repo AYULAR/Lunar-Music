@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('lunar', {
   toggleMaximize: () => ipcRenderer.send('win:toggle-maximize'),
   close: () => ipcRenderer.send('win:close'),
   onState: (cb) => ipcRenderer.on('player-state', (_e, s) => cb(s)),
+  onVisualizer: (cb) => ipcRenderer.on('visualizer-levels', (_e, lv) => cb(lv)),
+  setSleepTimerMinutes: (m) => ipcRenderer.invoke('sleep-timer:set-minutes', m),
+  setSleepTimerTrackEnd: () => ipcRenderer.invoke('sleep-timer:set-track-end'),
+  clearSleepTimer: () => ipcRenderer.invoke('sleep-timer:clear'),
+  onSleepTimer: (cb) => ipcRenderer.on('sleep-timer-state', (_e, s) => cb(s)),
   onMode: (cb) => ipcRenderer.on('mode-changed', (_e, m) => cb(m)),
   onDownloadProgress: (cb) => ipcRenderer.on('download-progress', (_e, p) => cb(p))
 });

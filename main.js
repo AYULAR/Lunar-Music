@@ -259,6 +259,62 @@ function guestSetRecordHistory(on) {
   window.__lunarRecordHistory = !!on;
   return true;
 }
+function guestInstallVisualizer() {
+  if (window.__lunarVizLoop) return true;
+  window.__lunarVizLoop = true;
+  var tick = function () {
+    requestAnimationFrame(tick);
+    if (!window.__lunarVizOn) return;
+    var g = window.__lunarGraph;
+    if (!g || !g.an) { window.__lunarViz = null; return; }
+    var d = new Uint8Array(g.an.frequencyBinCount);
+    g.an.getByteFrequencyData(d);
+    var bands = [];
+    var n = 16;
+    for (var i = 0; i < n; i++) {
+      var lo = Math.floor(Math.pow(i + 1, 1.7));
+      var hi = Math.max(lo + 1, Math.floor(Math.pow(i + 2, 1.7)));
+      var sum = 0;
+      var c = 0;
+      for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
+      bands.push(c ? Math.round((sum / c) / 255 * 100) / 100 : 0);
+    }
+    window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
+  };
+  requestAnimationFrame(tick);
+  return true;
+}
+function guestSetVisualizer(on) {
+  window.__lunarVizOn = !!on;
+  return true;
+}
+function guestGetVizLevels() {
+  return window.__lunarViz || null;
+}
+function guestFadeOut(seconds) {
+  var v = document.querySelector('video');
+  if (!v) return false;
+  var secs = Math.max(0.2, Number(seconds) || 1);
+  var steps = 20;
+  var stepMs = Math.max(40, (secs * 1000) / steps);
+  var startVol = v.volume;
+  if (window.__lunarFadeTimer) clearInterval(window.__lunarFadeTimer);
+  var i = 0;
+  window.__lunarFadeTimer = setInterval(function () {
+    i++;
+    var t = Math.max(0, 1 - i / steps);
+    try {
+      if (window.__lunarGraph) {
+        var target = window.__lunarMuted ? 0 : (window.__lunarVol != null ? window.__lunarVol : 1);
+        window.__lunarGraph.vol.gain.setTargetAtTime(target * t, window.__lunarGraph.ac.currentTime, 0.05);
+      } else {
+        v.volume = startVol * t;
+      }
+    } catch (e) { /* ignore */ }
+    if (i >= steps) { clearInterval(window.__lunarFadeTimer); window.__lunarFadeTimer = null; }
+  }, stepMs);
+  return true;
+}
 function guestListOutputs() {
   return navigator.mediaDevices.enumerateDevices().then(function (devs) {
     return devs.filter(function (d) { return d.kind === 'audiooutput'; }).map(function (d, i) {
@@ -292,7 +348,7 @@ function guestApplyAudio(st) {
   window.__lunarSettings = st;
   var v = document.querySelector('video');
   if (!v) return false;
-  if (!st.eqEnabled && !st.skipSilence && !window.__lunarGraph) return true;
+  if (!st.eqEnabled && !st.skipSilence && st.visualizer !== true && !window.__lunarGraph) return true;
   if (!window.__lunarGraph) {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -629,6 +685,7 @@ function startPolling() {
         savePlaybackStateNow(false);
       }
       maybeUpdateDiscord();
+      checkSleepTimer();
     } catch { /* guest navigating; retry next tick */ }
     setTimeout(tick, delay);
   };
@@ -706,6 +763,8 @@ function createWindow() {
       runInGuest(guest, guestApplyAudio, loadSettings());
       runInGuest(guest, guestInstallStatsGuard);
       runInGuest(guest, guestSetRecordHistory, loadSettings().recordYtmHistory !== false);
+      runInGuest(guest, guestInstallVisualizer);
+      runInGuest(guest, guestSetVisualizer, loadSettings().visualizer !== false);
       runInGuest(guest, guestSetVolume, loadSettings().volume != null ? loadSettings().volume : 0.8);
       if (videoMode) runInGuest(guest, guestSetVideoChrome, true);
     });
@@ -1118,7 +1177,7 @@ const SETTINGS_DEFAULTS = {
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
-  discordPresence: false, discordClientId: ''
+  discordPresence: false, discordClientId: '', visualizer: true
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -2225,6 +2284,11 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
   if (patch && patch.resumePlayback === false) saveSettings({ playbackState: null });
   if (patch && (patch.discordPresence !== undefined || patch.discordClientId !== undefined)) discordDisconnect();
+  if (patch && patch.visualizer !== undefined && guest && !guest.webContents.isDestroyed()) {
+    await runInGuest(guest, guestInstallVisualizer);
+    await runInGuest(guest, guestSetVisualizer, patch.visualizer === true);
+    await runInGuest(guest, guestApplyAudio, next);
+  }
   if (guest && !guest.webContents.isDestroyed()) {
     await runInGuest(guest, guestApplyAudio, next);
     if (patch && patch.recordYtmHistory !== undefined) {
@@ -2285,6 +2349,68 @@ ipcMain.handle('get-queue', async (_e, videoId) => {
     return { page };
   });
 });
+/* ---- Visualizer sampling + sleep timer ---- */
+setInterval(() => {
+  try {
+    if (loadSettings().visualizer !== true) return;
+    if (loadSettings().playbackEngine === 'mpv' || !guestReady()) return;
+    runInGuest(guest, guestGetVizLevels).then((lv) => {
+      if (lv && win && !win.webContents.isDestroyed()) win.webContents.send('visualizer-levels', lv);
+    }).catch(() => {});
+  } catch { /* not ready yet */ }
+}, 150);
+
+let sleepTimer = null; // { mode: 'minutes', deadline } | { mode: 'trackEnd' } | null
+let sleepPrevVideoId = '';
+function broadcastSleepTimer() {
+  if (win && !win.webContents.isDestroyed()) win.webContents.send('sleep-timer-state', sleepTimer);
+}
+function expireSleepTimer() {
+  const mode = sleepTimer && sleepTimer.mode;
+  sleepTimer = null;
+  broadcastSleepTimer();
+  const vol = loadSettings().volume != null ? loadSettings().volume : 0.8;
+  if (guestReady()) {
+    runInGuest(guest, guestFadeOut, mode === 'trackEnd' ? 1.2 : 4).catch(() => {});
+  }
+  setTimeout(async () => {
+    await playerPause();
+    playerSetVolume01(vol);
+  }, mode === 'trackEnd' ? 1300 : 4200);
+}
+function checkSleepTimer() {
+  if (!sleepTimer) { sleepPrevVideoId = (lastState && lastState.videoId) || sleepPrevVideoId; return; }
+  if (sleepTimer.mode === 'minutes' && Date.now() >= sleepTimer.deadline) {
+    expireSleepTimer();
+    return;
+  }
+  if (sleepTimer.mode === 'trackEnd' && lastState && lastState.videoId
+      && sleepPrevVideoId && lastState.videoId !== sleepPrevVideoId
+      && pendingPlayVideoId !== lastState.videoId) {
+    expireSleepTimer();
+    return;
+  }
+  if (lastState && lastState.videoId) sleepPrevVideoId = lastState.videoId;
+}
+ipcMain.handle('sleep-timer:set-minutes', (_e, minutes) => {
+  const mins = Number(minutes);
+  if (!isFinite(mins) || mins <= 0) return sleepTimer;
+  sleepTimer = { mode: 'minutes', deadline: Date.now() + mins * 60000 };
+  broadcastSleepTimer();
+  return sleepTimer;
+});
+ipcMain.handle('sleep-timer:set-track-end', () => {
+  sleepTimer = { mode: 'trackEnd' };
+  sleepPrevVideoId = (lastState && lastState.videoId) || '';
+  broadcastSleepTimer();
+  return sleepTimer;
+});
+ipcMain.handle('sleep-timer:clear', () => {
+  sleepTimer = null;
+  broadcastSleepTimer();
+  return sleepTimer;
+});
+
 /* ---- Discord Rich Presence (local IPC, no dependencies) ----
    Speaks Discord's local socket protocol directly: handshake, then
    SET_ACTIVITY on track/state changes. Inert unless the user enables it
