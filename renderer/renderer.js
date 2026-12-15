@@ -222,15 +222,24 @@ function drawVizCanvas() {
   const availW = Math.max(0, vizCanvasW - left);
   const gap = Math.max(2, availW * 0.005);
   const bw = (availW - gap * (bars + 1)) / bars;
-  const maxH = vizCanvasH * 0.38;
+  const maxH = vizCanvasH * 0.42;
   const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${rgb}, .65)`);
-  grad.addColorStop(0.55, `rgba(${rgb}, .25)`);
-  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  grad.addColorStop(0, `rgba(${rgb}, .85)`);
+  grad.addColorStop(0.6, `rgba(${rgb}, .55)`);
+  grad.addColorStop(1, `rgba(${rgb}, .3)`);
+  const barX = (i) => left + gap + i * (bw + gap);
+  // Soft glow underlay pass (wider, fainter bars behind the main ones).
   ctx.fillStyle = grad;
+  ctx.globalAlpha = 0.35;
   for (let i = 0; i < bars; i++) {
     const h = Math.max(2, vizBandCurrent[i] * maxH);
-    const x = left + gap + i * (bw + gap);
+    const wide = bw * 2.1;
+    ctx.fillRect(barX(i) + bw / 2 - wide / 2, vizCanvasH - h, wide, h);
+  }
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < bars; i++) {
+    const h = Math.max(2, vizBandCurrent[i] * maxH);
+    const x = barX(i);
     const y = vizCanvasH - h;
     if (ctx.roundRect) {
       ctx.beginPath();
@@ -239,7 +248,14 @@ function drawVizCanvas() {
     } else {
       ctx.fillRect(x, y, bw, h);
     }
+    if (h > 8) {
+      ctx.fillStyle = 'rgba(255, 255, 255, .4)';
+      ctx.fillRect(x, y, bw, Math.max(2, h * 0.14));
+      ctx.fillStyle = grad;
+    }
   }
+  ctx.fillStyle = `rgba(${rgb}, .5)`;
+  ctx.fillRect(left, vizCanvasH - Math.max(2, vizCanvasH * 0.003), availW, Math.max(2, vizCanvasH * 0.003));
   // Slow drifting dust motes over the bars (ambient second-screen feel).
   if (!vizParticles.length) {
     for (let i = 0; i < 42; i++) {

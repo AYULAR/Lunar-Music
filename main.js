@@ -279,15 +279,15 @@ function guestInstallVisualizer() {
       for (var j = lo; j < Math.min(hi, d.length); j++) { sum += d[j]; c++; }
       raw.push(c ? (sum / c) / 255 : 0);
     }
-    // Rolling-peak normalization: mastered audio pegs the analyser bins,
-    // which would leave the visualizer static. Normalize per band against
-    // a decaying peak so quiet/loud passages stay distinguishable.
-    var peaks = window.__lunarVizPeaks || (window.__lunarVizPeaks = []);
-    var bands = raw.map(function (v, idx) {
-      var p = Math.max((peaks[idx] || 0) * 0.985, v, 0.12);
-      peaks[idx] = p;
-      var norm = p > 0 ? v / p : 0;
-      return Math.round(Math.pow(norm, 1.35) * 100) / 100;
+    // Single global rolling peak (not per-band) so the spectral shape
+    // survives: bass towers, treble stays short — like a real spectrum.
+    var rawMax = 0.12;
+    for (var k = 0; k < raw.length; k++) { if (raw[k] > rawMax) rawMax = raw[k]; }
+    var peak = Math.max((window.__lunarVizPeak || 0) * 0.995, rawMax);
+    window.__lunarVizPeak = peak;
+    var bands = raw.map(function (v) {
+      var norm = peak > 0 ? (v / peak) * 0.95 : 0;
+      return Math.round(Math.pow(norm, 0.8) * 100) / 100;
     });
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
