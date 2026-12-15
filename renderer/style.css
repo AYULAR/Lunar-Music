@@ -300,11 +300,12 @@ input[type="range"] { background: transparent; cursor: pointer; }
   box-shadow: 0 1px 4px rgba(0,0,0,.35); pointer-events: none;
 }
 .play-btn {
-  width: 58px; height: 58px; color: #16121f;
-  background: rgb(var(--accent-rgb));
+  width: 58px; height: 58px; color: var(--text);
+  background: rgba(var(--accent-rgb), .16);
+  border: 1px solid rgba(var(--accent-rgb), .38);
   box-shadow: none;
 }
-.play-btn:hover { transform: scale(1.06); }
+.play-btn:hover { background: rgba(var(--accent-rgb), .26); transform: scale(1.05); }
 #queueBtn.active, #lyricsBtn.active, #barQueue.active, #barLyrics.active {
   background: rgba(var(--accent-rgb), .20); color: rgb(var(--accent-rgb));
 }
@@ -358,7 +359,7 @@ body.playing .play-btn .icon-play { display: none; }
 .search-row .r-duration { color: var(--sub); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
 @keyframes rowIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-.view-actions { display: flex; gap: 8px; margin-top: 16px; }
+.view-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .ghost-btn.active { color: var(--accent); background: rgba(var(--accent-rgb), .18); border-color: rgba(var(--accent-rgb), .45); }
 .filter-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .chip {
