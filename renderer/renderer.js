@@ -190,6 +190,7 @@ window.lunar.onVisualizer((lv) => {
 const vizCanvas = document.getElementById('vizCanvas');
 const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
 let vizBandCurrent = new Array(48).fill(0);
+let vizParticles = [];
 let vizCanvasW = 0;
 let vizCanvasH = 0;
 function sizeVizCanvas() {
@@ -219,12 +220,12 @@ function drawVizCanvas() {
   const sideEl = document.getElementById('sidebar');
   const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
   const availW = Math.max(0, vizCanvasW - left);
-  const gap = Math.max(2, availW * 0.008);
+  const gap = Math.max(2, availW * 0.005);
   const bw = (availW - gap * (bars + 1)) / bars;
-  const maxH = vizCanvasH * 0.26;
+  const maxH = vizCanvasH * 0.38;
   const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${rgb}, .5)`);
-  grad.addColorStop(0.55, `rgba(${rgb}, .16)`);
+  grad.addColorStop(0, `rgba(${rgb}, .65)`);
+  grad.addColorStop(0.55, `rgba(${rgb}, .25)`);
   grad.addColorStop(1, `rgba(${rgb}, 0)`);
   ctx.fillStyle = grad;
   for (let i = 0; i < bars; i++) {
@@ -239,7 +240,41 @@ function drawVizCanvas() {
       ctx.fillRect(x, y, bw, h);
     }
   }
+  // Slow drifting dust motes over the bars (ambient second-screen feel).
+  if (!vizParticles.length) {
+    for (let i = 0; i < 42; i++) {
+      vizParticles.push({
+        fx: Math.random(),
+        y: Math.random() * vizCanvasH,
+        r: (0.8 + Math.random() * 1.6) * dpr,
+        s: (0.12 + Math.random() * 0.3) * dpr,
+        ph: Math.random() * Math.PI * 2
+      });
+    }
+  }
+  const now = Date.now() / 1000;
+  for (const p of vizParticles) {
+    p.y -= p.s;
+    if (p.y < -4) { p.y = vizCanvasH + 4; p.fx = Math.random(); }
+    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 0.9 + p.ph));
+    ctx.fillStyle = `rgba(${rgb}, ${(0.28 * tw).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(left + p.fx * availW, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
+const ambientTimeEl = document.getElementById('ambientTime');
+const ambientDateEl = document.getElementById('ambientDate');
+function updateAmbientClock() {
+  if (!ambientTimeEl) return;
+  const d = new Date();
+  ambientTimeEl.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (ambientDateEl) {
+    ambientDateEl.textContent = d.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
+  }
+}
+updateAmbientClock();
+setInterval(updateAmbientClock, 5000);
 function setRepeatMode(btn, label) {
   if (!btn) return;
   const text = label || '';

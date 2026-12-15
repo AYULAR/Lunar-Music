@@ -158,8 +158,23 @@ body.viz-on.has-art #jacketBlur { opacity: calc(.5 + var(--viz-level, 0) * .45);
   position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
   pointer-events: none; opacity: 0; transition: opacity .6s ease;
 }
-body.expanded.viz-on #vizCanvas { opacity: .22; }
-body.light.expanded.viz-on #vizCanvas { opacity: .15; }
+body.expanded.viz-on #vizCanvas { opacity: .34; }
+body.light.expanded.viz-on #vizCanvas { opacity: .22; }
+#ambientClock {
+  position: fixed; top: 62px; right: 26px; z-index: 3; text-align: right;
+  pointer-events: none; opacity: 0; transition: opacity .8s ease;
+}
+body.expanded #ambientClock { opacity: .85; }
+#ambientTime {
+  display: block; font-size: 30px; font-weight: 200; letter-spacing: .08em;
+  color: var(--text); font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, .35);
+}
+#ambientDate {
+  display: block; margin-top: 3px; font-size: 11.5px; letter-spacing: .18em; color: var(--sub);
+}
+body.expanded #art { animation: kenBurns 26s ease-in-out infinite alternate; }
+@keyframes kenBurns { from { transform: scale(1); } to { transform: scale(1.06); } }
 #sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
