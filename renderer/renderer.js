@@ -850,9 +850,10 @@ async function refreshMyPlaylists() {
     localPlaylists = localPlaylists.filter((lp) => !serverIds.has(barePlId(lp.id)));
     myPlaylists = [...res.items, ...localPlaylists];
     myPlaylistIds = new Set(myPlaylists.map((i) => barePlId(i.id)));
-    for (const [pid, isSaved] of libraryToggleOverrides) {
-      if (isSaved === myPlaylistIds.has(pid)) libraryToggleOverrides.delete(pid);
-      else if (isSaved) myPlaylistIds.add(pid);
+    for (const [pid, entry] of libraryToggleOverrides) {
+      if (!entry || Date.now() - entry.at > 60000) { libraryToggleOverrides.delete(pid); continue; }
+      if (entry.saved === myPlaylistIds.has(pid)) libraryToggleOverrides.delete(pid);
+      else if (entry.saved) myPlaylistIds.add(pid);
       else myPlaylistIds.delete(pid);
     }
   }
@@ -888,7 +889,7 @@ async function togglePlaylistLibrary(playlistId, title, artwork) {
   if (res && res.ok) {
     // Reflect immediately; the server library listing can lag a few
     // seconds behind the toggle.
-    libraryToggleOverrides.set(barePlId(playlistId), !saved);
+    libraryToggleOverrides.set(barePlId(playlistId), { saved: !saved, at: Date.now() });
     if (saved) myPlaylistIds.delete(barePlId(playlistId));
     else myPlaylistIds.add(barePlId(playlistId));
     updateManageBtn();
@@ -2424,6 +2425,7 @@ function fmtSpeed(r) {
 
 window.lunar.onState((s) => {
   if (!s) return;
+  const prevVideoIdForState = currentVideoId;
   if (s.videoId) currentVideoId = s.videoId;
   if (s.videoId && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
@@ -2446,6 +2448,10 @@ window.lunar.onState((s) => {
       if (s.title) showToast(s);
     }
   }
+  // While the guest is away from the watch page (e.g. library-save
+  // toggle), its state packets carry no videoId; ignoring them keeps
+  // the player's title/artwork/play state frozen instead of blanking.
+  if (!s.videoId && prevVideoIdForState) return;
   els.speedBtn.textContent = fmtSpeed(s.playbackRate);
   currentArtistId = s.artistId || '';
   currentAlbumId = s.albumId || '';
@@ -2493,7 +2499,10 @@ window.lunar.onState((s) => {
       setBlurArtwork(displayArt);
       if (lastLyricsId && lastLyricsId !== s.videoId) lastLyricsId = '';
     }
-  } else if (!art) {
+  } else if (!art && s.videoId && s.videoId !== prevVideoIdForState && optimisticThumbForId !== s.videoId) {
+    // Keep the previous artwork during transient empty-art packets for
+    // the same track (e.g. while the guest reloads); only clear it
+    // when the track actually changed without artwork.
     document.body.classList.remove('has-art');
   }
 

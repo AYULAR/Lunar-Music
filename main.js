@@ -2360,8 +2360,6 @@ function guestTogglePlaylistLibrary(arg) {
       var bAlt = findBtn(alt);
       if (!bWant && bAlt) { resolve({ ok: true, already: true }); return; }
       if (bWant) {
-        // Let the button hydrate first; an early synthetic click on an
-        // unhydrated Polymer button is a silent no-op.
         if (settle < 3) { settle++; setTimeout(tick, 350); return; }
         bWant.click();
         clicks++;
@@ -2378,12 +2376,33 @@ function guestTogglePlaylistLibrary(arg) {
     tick();
   });
 }
+function guestRestorePosition(arg) {
+  var sec = (arg && Number(arg.sec)) || 0;
+  var play = !!(arg && arg.play);
+  return new Promise(function (resolve) {
+    var tries = 0;
+    var tick = function () {
+      var v = document.querySelector('video');
+      if (v && v.readyState >= 1 && isFinite(v.duration) && v.duration > 0) {
+        try { v.currentTime = Math.min(sec, Math.max(0, v.duration - 1)); } catch (e) {}
+        if (play) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+        resolve({ ok: true });
+        return;
+      }
+      if (++tries > 80) { resolve({ ok: false }); return; }
+      setTimeout(tick, 250);
+    };
+    tick();
+  });
+}
 async function playlistLibraryToggle(auth, playlistId, add) {
   void auth;
   // Drive the official playlist page's own save/bookmark button inside
   // the guest page. The like endpoint's toggle depends on per-session
   // consistency tokens and proved unreliable from the API client
-  // (adds worked, removes silently no-oped).
+  // (adds worked, removes silently no-oped). Playback position/state
+  // are restored afterwards; the renderer keeps the last artwork
+  // during the brief guest reload so nothing visibly breaks.
   if (!guestReady()) return { ok: false, error: 'プレイヤーが準備できていません' };
   const bare = barePlaylistId(playlistId);
   const prevUrl = guest.webContents.getURL();
@@ -2391,27 +2410,50 @@ async function playlistLibraryToggle(auth, playlistId, add) {
   const wasPlaying = !!(lastState && !lastState.paused && !lastState.isAd);
   let result = { ok: false, error: 'ライブラリへの追加に失敗しました' };
   playlistToggleInFlight = true;
-  try {
-    const playlistUrl = `https://music.youtube.com/playlist?list=${bare}`;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { await guest.webContents.loadURL(playlistUrl); break; }
-      catch (err) {
-        if (guest.webContents.getURL().includes(bare)) break;
-        if (attempt === 2) throw err;
-        await new Promise((r) => setTimeout(r, 600));
-      }
+  const waitForGuestUrl = async (needle, timeoutMs) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (guest.webContents.getURL().includes(needle)) return true;
+      await new Promise((r) => setTimeout(r, 400));
     }
-    await new Promise((r) => setTimeout(r, 600));
-    result = (await runInGuest(guest, guestTogglePlaylistLibrary, { wantSaved: add })) || result;
+    return guest.webContents.getURL().includes(needle);
+  };
+  try {
+    // The guest app redirects back to the watch page when navigating
+    // away mid-playback; pause first (restored afterwards).
+    await runInGuest(guest, guestPause).catch(() => null);
+    const playlistUrl = `https://music.youtube.com/playlist?list=${bare}`;
+    try { await guest.webContents.loadURL(playlistUrl); } catch { /* aborted/superseded; poll below */ }
+    const landed = await waitForGuestUrl(bare, 20000);
+    if (!landed && !guest.webContents.getURL().includes(bare)) throw new Error('プレイリストページを開けませんでした');
+    for (let attempt = 0; attempt < 3 && (!result || !result.ok); attempt++) {
+      result = (await runInGuest(guest, guestTogglePlaylistLibrary, { wantSaved: add })) || result;
+      if (!result || !result.ok) await new Promise((r) => setTimeout(r, 800));
+    }
   } catch (err) {
     result = { ok: false, error: err.message };
   } finally {
     if (prevUrl && prevUrl !== guest.webContents.getURL()) {
       try {
-        await guest.webContents.loadURL(prevUrl);
-        await new Promise((r) => setTimeout(r, 800));
-        if (prevTime > 0) await runInGuest(guest, guestSeek, prevTime);
-        if (wasPlaying) await runInGuest(guest, guestPlay);
+        try { await guest.webContents.loadURL(prevUrl); } catch { /* poll below */ }
+        const vid = (prevUrl.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '';
+        await waitForGuestUrl(vid || 'watch', 20000);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const restored = await runInGuest(guest, guestRestorePosition, { sec: prevTime, play: wasPlaying });
+          if (restored && restored.ok) break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        // The in-page play() can lose its user-gesture activation while
+        // waiting for metadata; issue playback from here (fresh gesture
+        // context via executeJavaScript) until the guest reports playing.
+        if (wasPlaying) {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const st = await runInGuest(guest, guestGetState).catch(() => null);
+            if (st && !st.paused) break;
+            await runInGuest(guest, guestPlay);
+            await new Promise((r) => setTimeout(r, 800));
+          }
+        }
       } catch { /* best-effort restore */ }
     }
     playlistToggleInFlight = false;
