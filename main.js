@@ -597,6 +597,10 @@ function relayout() {
 
 function setMode(next) {
   mode = next === 'browse' ? 'browse' : 'player';
+  if (mode === 'browse' && guest && !guest.webContents.isDestroyed()) {
+    const u = guest.webContents.getURL();
+    if (!u || u === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+  }
   relayout();
   if (win && win.webContents) win.webContents.send('mode-changed', mode);
 }
@@ -726,7 +730,7 @@ function startPolling() {
             }
           }
           if (win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
-          delay = state.paused ? 1000 : 500;
+          delay = state.paused ? (state.videoId ? 1000 : 3000) : 500;
         }
       }
       if (lastState) {
@@ -842,7 +846,9 @@ function createWindow() {
       guest.webContents.loadURL(`https://music.youtube.com/watch?v=${testId}`);
     }
   });
-  guest.webContents.loadURL(MUSIC_HOME);
+  // In mpv mode the guest page is not needed for playback; skip the
+  // heavy initial load (it lazy-loads when Browse mode is opened).
+  if (loadSettings().playbackEngine !== 'mpv') guest.webContents.loadURL(MUSIC_HOME);
   relayout();
   startPolling();
 }
@@ -2580,7 +2586,13 @@ ipcMain.handle('get-queue', async (_e, videoId) => {
   });
 });
 /* ---- Visualizer sampling + sleep timer ---- */
-setInterval(() => {
+// Sample fast only while the expanded player is on screen; collapsed,
+// the levels only feed the artwork glow, so 250ms is plenty and saves
+// ~25 executeJavaScript round-trips per second.
+let vizActive = false;
+ipcMain.handle('viz-active', (_e, on) => { vizActive = !!on; return true; });
+(function vizSampleLoop() {
+  setTimeout(vizSampleLoop, vizActive ? 33 : 250);
   try {
     if (loadSettings().visualizer !== true) return;
     if (loadSettings().playbackEngine === 'mpv' || !guestReady()) return;
@@ -2588,7 +2600,7 @@ setInterval(() => {
       if (lv && win && !win.webContents.isDestroyed()) win.webContents.send('visualizer-levels', lv);
     }).catch(() => {});
   } catch { /* not ready yet */ }
-}, 33);
+})();
 
 let sleepTimer = null; // { mode: 'minutes', deadline } | { mode: 'trackEnd' } | null
 let sleepPrevVideoId = '';

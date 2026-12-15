@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('lunar', {
   close: () => ipcRenderer.send('win:close'),
   onState: (cb) => ipcRenderer.on('player-state', (_e, s) => cb(s)),
   onVisualizer: (cb) => ipcRenderer.on('visualizer-levels', (_e, lv) => cb(lv)),
+  setVizActive: (on) => ipcRenderer.invoke('viz-active', on),
   setSleepTimerMinutes: (m) => ipcRenderer.invoke('sleep-timer:set-minutes', m),
   setSleepTimerTrackEnd: () => ipcRenderer.invoke('sleep-timer:set-track-end'),
   clearSleepTimer: () => ipcRenderer.invoke('sleep-timer:clear'),

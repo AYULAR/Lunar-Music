@@ -603,11 +603,13 @@ function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
+  window.lunar.setVizActive(true).catch(() => {});
   if (currentTrackKind === 'video') setTimeout(() => setVideoMode(true), 60);
 }
 function closeExpanded() {
   if (!document.body.classList.contains('expanded') || document.body.classList.contains('closing')) return;
   document.body.classList.add('closing');
+  window.lunar.setVizActive(false).catch(() => {});
   const dur = reduceMotionSetting ? 0 : 190;
   expandedCloseTimer = setTimeout(() => {
     expandedCloseTimer = null;
