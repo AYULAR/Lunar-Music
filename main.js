@@ -11,6 +11,20 @@ app.commandLine.appendSwitch('disable-features', 'MediaRouter,Translate');
 if (process.env.AURA_REMOTE_DEBUGGING_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.AURA_REMOTE_DEBUGGING_PORT);
 }
+// Single instance: launching again (e.g. from the desktop launcher)
+// focuses the existing window instead of corrupting the shared profile.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
 
 const PARTITION = 'persist:aura-ytmusic';
 const MUSIC_HOME = 'https://music.youtube.com/';
@@ -595,6 +609,7 @@ function startPolling() {
         prevPolledPaused = !!lastState.paused;
         savePlaybackStateNow(false);
       }
+      maybeUpdateDiscord();
     } catch { /* guest navigating; retry next tick */ }
     setTimeout(tick, delay);
   };
@@ -1083,7 +1098,8 @@ const SETTINGS_DEFAULTS = {
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
-  apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false
+  apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
+  discordPresence: false, discordClientId: ''
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -2189,6 +2205,7 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && patch.mediaKeys !== undefined) applyMediaKeys();
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
   if (patch && patch.resumePlayback === false) saveSettings({ playbackState: null });
+  if (patch && (patch.discordPresence !== undefined || patch.discordClientId !== undefined)) discordDisconnect();
   if (guest && !guest.webContents.isDestroyed()) {
     await runInGuest(guest, guestApplyAudio, next);
     if (patch && patch.recordYtmHistory !== undefined) {
@@ -2249,6 +2266,134 @@ ipcMain.handle('get-queue', async (_e, videoId) => {
     return { page };
   });
 });
+/* ---- Discord Rich Presence (local IPC, no dependencies) ----
+   Speaks Discord's local socket protocol directly: handshake, then
+   SET_ACTIVITY on track/state changes. Inert unless the user enables it
+   and provides their Discord application client ID in Settings. */
+let discordSocket = null;
+let discordReady = false;
+let discordRetryAt = 0;
+let discordActivityKey = '';
+let discordLastPushAt = 0;
+let discordBuffer = Buffer.alloc(0);
+function discordEnabled() {
+  const st = loadSettings();
+  return st.discordPresence === true && /^[0-9]{5,}$/.test(String(st.discordClientId || ''));
+}
+function discordPipePath(i) {
+  return process.platform === 'win32'
+    ? `\\\\.\\pipe\\discord-ipc-${i}`
+    : path.join(process.env.XDG_RUNTIME_DIR || '/tmp', `discord-ipc-${i}`);
+}
+function discordFrame(op, data) {
+  const payload = Buffer.from(JSON.stringify(data));
+  const head = Buffer.alloc(8);
+  head.writeInt32LE(op, 0);
+  head.writeInt32LE(payload.length, 4);
+  return Buffer.concat([head, payload]);
+}
+function discordSendFrame(op, data) {
+  if (!discordSocket || discordSocket.destroyed) return false;
+  try { discordSocket.write(discordFrame(op, data)); return true; } catch { return false; }
+}
+function discordActivity() {
+  const s = lastState;
+  if (!s || !s.videoId || !s.title) return null;
+  const activity = {
+    details: s.title.slice(0, 128),
+    state: (s.artist || '').slice(0, 128) || undefined,
+    instance: false,
+    buttons: [{ label: 'Lunar Music', url: 'https://github.com/AYULAR/Lunar-Music' }]
+  };
+  if (s.artwork) {
+    activity.assets = { large_image: s.artwork, large_text: (s.album || s.title || '').slice(0, 128) };
+  }
+  if (!s.paused && s.duration > 0) {
+    const now = Date.now();
+    activity.timestamps = {
+      start_timestamp: Math.round(now - (s.currentTime || 0) * 1000),
+      end_timestamp: Math.round(now + (s.duration - (s.currentTime || 0)) * 1000)
+    };
+  }
+  return activity;
+}
+function discordPushActivity(force) {
+  if (!discordReady || !discordSocket) return;
+  const activity = discordActivity();
+  const s = lastState;
+  const identity = activity ? `${s.videoId}|${!!s.paused}` : '';
+  const now = Date.now();
+  if (!force && identity === discordActivityKey && now - discordLastPushAt < 5000) return;
+  if (identity === discordActivityKey && !force && now - discordLastPushAt < 5000) return;
+  discordActivityKey = identity;
+  discordLastPushAt = now;
+  discordSendFrame(1, { cmd: 'SET_ACTIVITY', args: { pid: process.pid, activity }, nonce: String(now) });
+}
+function discordHandleData(chunk) {
+  discordBuffer = Buffer.concat([discordBuffer, chunk]);
+  while (discordBuffer.length >= 8) {
+    const op = discordBuffer.readInt32LE(0);
+    const len = discordBuffer.readInt32LE(4);
+    if (len < 0 || discordBuffer.length < 8 + len) break;
+    const payload = discordBuffer.subarray(8, 8 + len).toString();
+    discordBuffer = discordBuffer.subarray(8 + len);
+    try {
+      const msg = JSON.parse(payload);
+      if (op === 1 && msg.evt === 'READY') {
+        discordReady = true;
+        console.log('[lunar] discord rpc ready');
+        discordPushActivity(true);
+      }
+    } catch { /* ignore malformed frames */ }
+  }
+}
+function discordConnect() {
+  if (discordSocket || !discordEnabled()) return;
+  const clientId = String(loadSettings().discordClientId || '');
+  let idx = 0;
+  const tryNext = () => {
+    if (!discordEnabled()) return;
+    if (idx > 9) { discordRetryAt = Date.now() + 15000; return; }
+    const sock = net.createConnection(discordPipePath(idx++));
+    const onError = () => { try { sock.destroy(); } catch {} tryNext(); };
+    sock.once('error', onError);
+    sock.once('connect', () => {
+      sock.removeListener('error', onError);
+      discordSocket = sock;
+      discordBuffer = Buffer.alloc(0);
+      sock.on('data', discordHandleData);
+      sock.on('close', () => {
+        if (discordSocket === sock) {
+          discordSocket = null;
+          discordReady = false;
+          discordActivityKey = '';
+          discordRetryAt = Date.now() + 5000;
+        }
+      });
+      sock.on('error', () => { try { sock.destroy(); } catch {} });
+      discordSendFrame(0, { v: 1, client_id: clientId });
+    });
+  };
+  tryNext();
+}
+function discordDisconnect() {
+  if (discordSocket) { try { discordSocket.destroy(); } catch {} }
+  discordSocket = null;
+  discordReady = false;
+  discordActivityKey = '';
+}
+function maybeUpdateDiscord() {
+  if (!discordEnabled()) {
+    if (discordSocket) discordDisconnect();
+    return;
+  }
+  if (!discordSocket) {
+    if (Date.now() >= discordRetryAt) discordConnect();
+    return;
+  }
+  if (discordReady) discordPushActivity(false);
+}
+
 /* ---- Local HTTP API: Pear Desktop compatible surface (/api/v1), loopback only ----
    Control/state response shapes mirror Pear Desktop's API Server plugin
    (default http://127.0.0.1:26538) so existing Pear tooling can talk to Lunar.
@@ -2733,6 +2878,6 @@ app.whenReady().then(() => {
   applyMediaKeys();
   syncApiServer();
 });
-app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } savePlaybackStateNow(true); stopApiServer(); });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } savePlaybackStateNow(true); discordDisconnect(); stopApiServer(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
