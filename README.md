@@ -1,19 +1,49 @@
-# Lunar Music — unofficial YouTube Music desktop client (prototype)
+# Lunar Music
 
-> Unofficial fan-made prototype. Not affiliated with Google or YouTube.
-> Playback and login happen on the real `music.youtube.com` page, loaded
-> in a hidden Electron view; only the player chrome is our own UI.
-> For personal use. Ad filtering and downloading are included as requested
-> for this prototype.
+![Expanded player](docs/screenshot.jpg)
 
-## Status: minimal skeleton, visual direction decided
+Unofficial YouTube Music desktop client with a moonlit-glass UI.
+Playback and login happen on the real `music.youtube.com` page, loaded
+in a hidden Electron view; search, library, queue, lyrics and settings
+are our own UI on top (InnerTube via `youtubei.js`).
 
-Visual direction (**Ambient Jacket × moonlight glass**): the-jacket-centric
-player over a deep-night backdrop with the artwork itself blurred into the
-background, glass panels, and a quiet starfield. No spinning-disc
-gimmick and no progress-driven decoration. Features stay minimal until
-the look is settled;
-styling references: th-ch/youtube-music (Album Color / Ambient Mode),
+> Fan-made prototype, not affiliated with Google or YouTube.
+> Ad filtering and downloading are included as requested for this prototype.
+
+## Get it
+
+- **Windows / macOS / Linux**: grab a build from
+  [GitHub Releases](https://github.com/AYULAR/Lunar-Music/releases)
+  (Windows builds are unsigned, so choose **More info → Run anyway**
+  when SmartScreen warns).
+- **From source**: `npm install && npm start` (see "Run (dev)" below).
+
+## Features
+
+- Custom search with filter chips, rich suggestions, recent searches/plays;
+  exact "artist + title" queries surface the matching track first
+- Artist / album / playlist pages, library, and a unified YouTube Music
+  account history (with per-item deletion)
+- Own-playlist management: create, add/remove tracks, rename, describe, delete
+- A single unified queue view: "play next" inserts into the generated queue
+  and keeps your place in it; remove / move-to-front / drag-reorder
+- Synced lyrics (LRCLIB when available), 5-band EQ + preamp/limiter,
+  fade-in, output-device selection, skip-silence
+- Downloads powered by bundled yt-dlp + ffmpeg, speed control that sticks,
+  shuffle/repeat (with repeat-one badge), like sync, OS media keys option
+- Local HTTP API (`/api/v1`, Pear Desktop compatible) and the `lunarctl` CLI
+- Dark / light / OS-following themes, artwork-driven accent color,
+  moon-phase sidebar widget, startup splash, playback-state resume
+  (track, position, queue — restored paused)
+- Keyboard shortcuts (press `?` in the app) and mouse side-button navigation
+
+## Visual direction
+
+**Ambient Jacket × moonlight glass**: the jacket-centric player over a
+deep-night backdrop with the artwork itself blurred into the background,
+glass panels, and a quiet starfield. No spinning-disc gimmick and no
+progress-driven decoration.
+Styling references: th-ch/youtube-music (Album Color / Ambient Mode),
 InnerTune/Metrolist (dynamic color, but avoid generic Material look),
 Spotube themes (Amp / Newsprint as coherent design languages).
 

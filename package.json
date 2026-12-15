@@ -6,8 +6,12 @@
   "bin": {
     "lunarctl": "./tools/lunarctl.mjs"
   },
-  "author": "",
+  "author": "AYULAR",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AYULAR/Lunar-Music"
+  },
   "scripts": {
     "start": "electron .",
     "check": "node --check main.js && node --check preload.js && node --check renderer/renderer.js",
