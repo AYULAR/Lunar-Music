@@ -517,13 +517,22 @@ function startPolling() {
         if (state) {
           lastState = state;
           // Guest auto-advance (track ended) would otherwise ignore our
-          // custom queue. If the guest moved to a track we did not request
-          // while the custom queue is non-empty, play the queued item now.
+          // seeded queue. If the guest moved on its own while a seeded
+          // queue is active, walk our index: adopt the expected next track
+          // if the guest landed on it, otherwise play it ourselves.
           if (prevPolledVideoId && state.videoId && state.videoId !== prevPolledVideoId
-              && pendingPlayVideoId !== state.videoId && customQueue.length && !state.isAd) {
-            const item = customQueue.shift();
-            console.log('[lunar] custom queue overrides guest auto-advance:', item.id);
-            requestPlayVideo(item.id, item.playlistId || '', item).catch(() => {});
+              && pendingPlayVideoId !== state.videoId && !state.isAd && queueIndex >= 0) {
+            const expected = queueList[queueIndex + 1];
+            if (expected && expected.id === state.videoId) {
+              queueIndex++;
+            } else if (expected) {
+              queueIndex++;
+              const item = queueList[queueIndex];
+              console.log('[lunar] seeded queue overrides guest auto-advance:', item.id);
+              requestPlayVideo(item.id, item.playlistId || '', item).catch(() => {});
+            } else {
+              resetQueueSeed();
+            }
           }
           prevPolledVideoId = state.videoId || prevPolledVideoId;
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused) {
@@ -676,8 +685,8 @@ function playerToggle() {
   return runInGuest(guest, guestToggle).then((r) => pushStateNow().then(() => r));
 }
 function playerNext() {
-  if (customQueue.length) {
-    const nextItem = customQueue.shift();
+  const nextItem = queueAdvanceItem();
+  if (nextItem) {
     return requestPlayVideo(nextItem.id, nextItem.playlistId || '', nextItem)
       .then(() => ({ custom: true, item: nextItem }));
   }
@@ -702,61 +711,100 @@ function applyMediaKeys() {
   bind('MediaStop', () => Promise.resolve(playerToggle()));
 }
 ipcMain.handle('player:toggle', () => playerToggle());
-let customQueue = [];
-ipcMain.handle('queue:get', () => [...customQueue]);
-ipcMain.handle('queue:set', (_e, items) => {
-  customQueue = Array.isArray(items) ? items.filter((i) => i && i.id) : [];
-  return [...customQueue];
-});
-// "Play next"/"Add to queue" insert into the guest's current queue rather
-// than replacing it: seed our queue with the guest queue remainder (after
-// the current track) once, then insert/shift within that list. Subsequent
-// advances (manual or auto) walk this list, so the generated queue order
-// survives inserting a track right after the current one.
-async function seedCustomQueueFromGuest() {
-  if (customQueue.length) return;
-  const items = await fetchGuestQueueItems(lastState && lastState.videoId).catch(() => null);
+/* Effective queue model: a full ordered list (played prefix + current +
+   remainder) seeded from the guest queue, with queueIndex pointing at the
+   current track. "Play next"/enqueue insert into this list so the playback
+   position within the generated queue stays visible and preserved, and
+   advances (manual or auto) walk the list by moving the index. */
+let queueList = [];
+let queueIndex = -1;
+function queueStateNow() { return { items: [...queueList], index: queueIndex }; }
+function resetQueueSeed() { queueList = []; queueIndex = -1; }
+function normQueueItem(it) {
+  return {
+    kind: it.kind || 'song', id: it.id, title: it.title || '',
+    subtitle: it.subtitle || '', thumbnail: it.thumbnail || '', playlistId: it.playlistId || ''
+  };
+}
+async function seedQueueFromGuest() {
+  const curId = lastState && lastState.videoId;
+  if (queueIndex >= 0 && queueList[queueIndex] && curId && queueList[queueIndex].id === curId) return;
+  const items = await fetchGuestQueueItems(curId).catch(() => null);
+  queueList = [];
+  queueIndex = -1;
   if (!items || !items.length) return;
-  const idx = items.findIndex((i) => lastState && i.id === lastState.videoId);
-  const rest = idx >= 0 ? items.slice(idx + 1) : items;
-  for (const it of rest) {
-    customQueue.push({
-      kind: it.kind || 'song', id: it.id, title: it.title || '',
-      subtitle: it.subtitle || '', thumbnail: it.thumbnail || '', playlistId: it.playlistId || ''
+  const norm = items.map(normQueueItem);
+  let idx = curId ? norm.findIndex((i) => i.id === curId) : -1;
+  if (idx < 0 && curId) {
+    norm.unshift({
+      kind: 'song', id: curId, title: lastState.title || '',
+      subtitle: lastState.artist || '', thumbnail: lastState.artwork || '', playlistId: ''
     });
+    idx = 0;
+  }
+  queueList = norm;
+  queueIndex = idx;
+}
+function queueAdvanceItem() {
+  if (queueIndex + 1 >= queueList.length) return null;
+  queueIndex++;
+  return queueList[queueIndex];
+}
+function queueRemoveExistingAfterCurrent(id) {
+  for (let i = queueList.length - 1; i > queueIndex; i--) {
+    if (queueList[i].id === id) queueList.splice(i, 1);
   }
 }
-ipcMain.handle('queue:enqueue', async (_e, item) => {
-  if (item && item.id) {
-    await seedCustomQueueFromGuest();
-    customQueue = customQueue.filter((i) => i.id !== item.id);
-    customQueue.push(item);
+async function queuePlayNext(item) {
+  await seedQueueFromGuest();
+  queueRemoveExistingAfterCurrent(item.id);
+  queueList.splice(queueIndex + 1, 0, normQueueItem(item));
+  return queueStateNow();
+}
+async function queueEnqueue(item) {
+  await seedQueueFromGuest();
+  queueRemoveExistingAfterCurrent(item.id);
+  queueList.push(normQueueItem(item));
+  return queueStateNow();
+}
+ipcMain.handle('queue:get', () => queueStateNow());
+ipcMain.handle('queue:set', (_e, state) => {
+  if (Array.isArray(state)) {
+    queueList = state.filter((i) => i && i.id).map(normQueueItem);
+    queueIndex = lastState && lastState.videoId ? queueList.findIndex((i) => i.id === lastState.videoId) : -1;
+  } else if (state && Array.isArray(state.items)) {
+    queueList = state.items.filter((i) => i && i.id).map(normQueueItem);
+    queueIndex = queueList.length ? Math.max(-1, Math.min(queueList.length - 1, Number(state.index) || 0)) : -1;
+  } else {
+    resetQueueSeed();
   }
-  return [...customQueue];
+  return queueStateNow();
+});
+ipcMain.handle('queue:enqueue', async (_e, item) => {
+  if (item && item.id) await queueEnqueue(item);
+  return queueStateNow();
 });
 ipcMain.handle('queue:play-next', async (_e, item) => {
-  if (item && item.id) {
-    await seedCustomQueueFromGuest();
-    customQueue = customQueue.filter((i) => i.id !== item.id);
-    customQueue.unshift(item);
-  }
-  return [...customQueue];
+  if (item && item.id) await queuePlayNext(item);
+  return queueStateNow();
 });
 ipcMain.handle('queue:remove-video', async (_e, videoId) => {
-  await seedCustomQueueFromGuest();
-  customQueue = customQueue.filter((i) => i.id !== String(videoId || ''));
-  return [...customQueue];
+  await seedQueueFromGuest();
+  const id = String(videoId || '');
+  queueList = queueList.filter((i, ix) => !(ix > queueIndex && i.id === id));
+  return queueStateNow();
 });
 ipcMain.handle('queue:move-front', async (_e, videoId) => {
-  await seedCustomQueueFromGuest();
-  const idx = customQueue.findIndex((i) => i.id === String(videoId || ''));
-  if (idx > 0) {
-    const [it] = customQueue.splice(idx, 1);
-    customQueue.unshift(it);
+  await seedQueueFromGuest();
+  const id = String(videoId || '');
+  const idx = queueList.findIndex((i, ix) => ix > queueIndex && i.id === id);
+  if (idx > queueIndex + 1) {
+    const [it] = queueList.splice(idx, 1);
+    queueList.splice(queueIndex + 1, 0, it);
   }
-  return [...customQueue];
+  return queueStateNow();
 });
-ipcMain.handle('queue:clear', () => { customQueue = []; return []; });
+ipcMain.handle('queue:clear', () => { resetQueueSeed(); return queueStateNow(); });
 ipcMain.handle('player:next', () => playerNext());
 let miniMode = false;
 let preMiniBounds = null;
@@ -880,8 +928,9 @@ ipcMain.handle('player:play-video', async (_e, videoId, playlistId, meta) => {
   // Explicit user picks resync the seeded queue: keep only the tail after
   // the picked item when it came from our queue, otherwise drop the seed
   // (the guest generates a fresh queue around the picked track).
-  const ci = customQueue.findIndex((i) => i.id === id);
-  customQueue = ci >= 0 ? customQueue.slice(ci + 1) : [];
+  const ci = queueList.findIndex((i) => i.id === id);
+  if (ci >= 0) queueIndex = ci;
+  else resetQueueSeed();
   await requestPlayVideo(id, playlistId, meta);
   return true;
 });
@@ -1140,8 +1189,9 @@ function playMpvItem(item, fromPrev) {
 }
 async function mpvAdvance(dir) {
   if (dir > 0) {
-    if (customQueue.length) {
-      const n = customQueue.shift();
+    const seededNext = queueAdvanceItem();
+    if (seededNext) {
+      const n = seededNext;
       const ok = await ensureMpv(n.kind === 'video');
       if (ok) playMpvItem(n);
       return { custom: true, item: n };
@@ -2124,9 +2174,14 @@ async function handleApiRequest(req, res) {
     const items = await fetchGuestQueueItems(lastState && lastState.videoId);
     const guestItems = (items || []).map(apiQueueItem);
     const currentIndex = lastState ? guestItems.findIndex((i) => i.videoId === lastState.videoId) : -1;
-    return apiJson(res, 200, { items: guestItems, customItems: customQueue.map(apiQueueItem), currentIndex });
+    const customItems = queueIndex >= 0 ? queueList.slice(queueIndex + 1).map(apiQueueItem) : [];
+    return apiJson(res, 200, { items: guestItems, customItems, currentIndex, seededIndex: queueIndex });
   }
   if (route === 'GET queue/next') {
+    if (queueIndex >= 0 && queueList[queueIndex + 1]) {
+      const next = queueList[queueIndex + 1];
+      return apiJson(res, 200, { title: next.title || '', videoId: next.id, lengthText: next.duration || '', shortBylineText: next.subtitle || '', thumbnail: next.thumbnail || '' });
+    }
     const items = await fetchGuestQueueItems(lastState && lastState.videoId);
     const guestItems = items || [];
     const idx = lastState ? guestItems.findIndex((i) => i.id === lastState.videoId) : -1;
@@ -2138,30 +2193,36 @@ async function handleApiRequest(req, res) {
     const videoId = String(body.videoId || '');
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return apiJson(res, 400, { error: 'invalid videoId' });
     const item = { kind: 'song', id: videoId, title: String(body.title || ''), subtitle: String(body.artist || ''), thumbnail: String(body.thumbnail || ''), playlistId: String(body.playlistId || '') };
-    if (body.insertPosition === 'INSERT_AFTER_CURRENT_VIDEO') customQueue.unshift(item);
-    else customQueue.push(item);
+    if (body.insertPosition === 'INSERT_AFTER_CURRENT_VIDEO') await queuePlayNext(item);
+    else await queueEnqueue(item);
     return apiNoContent(res);
   }
   if (route === 'PATCH queue') {
     const items = await fetchGuestQueueItems(lastState && lastState.videoId) || [];
     const target = items[Math.max(0, Math.floor(Number(body.index) || 0))];
     if (!target) return apiJson(res, 404, { error: 'queue index out of range' });
+    const qi = queueList.findIndex((i) => i.id === target.id);
+    if (qi >= 0) queueIndex = qi;
+    else resetQueueSeed();
     await requestPlayVideo(target.id, target.playlistId || '', target);
     return apiNoContent(res);
   }
-  if (route === 'DELETE queue') { customQueue = []; return apiNoContent(res); }
+  if (route === 'DELETE queue') { resetQueueSeed(); return apiNoContent(res); }
   const queueIndexMatch = name.match(/^queue\/(\d+)$/);
   if (queueIndexMatch && method === 'DELETE') {
-    const idx = Number(queueIndexMatch[1]);
-    if (idx < customQueue.length) customQueue.splice(idx, 1);
+    // Index into the effective remainder after the current track.
+    await seedQueueFromGuest();
+    const abs = queueIndex + 1 + Number(queueIndexMatch[1]);
+    if (queueIndex >= 0 && abs > queueIndex && abs < queueList.length) queueList.splice(abs, 1);
     return apiNoContent(res);
   }
   if (queueIndexMatch && method === 'PATCH') {
-    const from = Number(queueIndexMatch[1]);
-    const to = Math.floor(Number(body.toIndex));
-    if (from < customQueue.length && isFinite(to) && to >= 0 && to < customQueue.length) {
-      const [moved] = customQueue.splice(from, 1);
-      customQueue.splice(to, 0, moved);
+    await seedQueueFromGuest();
+    const from = queueIndex + 1 + Number(queueIndexMatch[1]);
+    const to = queueIndex + 1 + Math.floor(Number(body.toIndex));
+    if (queueIndex >= 0 && from > queueIndex && from < queueList.length && isFinite(to) && to > queueIndex && to < queueList.length) {
+      const [moved] = queueList.splice(from, 1);
+      queueList.splice(to, 0, moved);
     }
     return apiNoContent(res);
   }

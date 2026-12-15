@@ -392,23 +392,26 @@ function openContextMenu(item, anchor, pos) {
     add('再生', () => { optimisticPlay(item); window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item)); });
     add('ラジオを開始', () => { optimisticPlay(item); window.lunar.playVideo(item.id, `RDAMVM${item.id}`, serializeQueueItem(item)); });
     add('次に再生', async () => {
-      panelCustomItems = await window.lunar.playNextQueue(serializeQueueItem(item));
+      panelQueue = await window.lunar.playNextQueue(serializeQueueItem(item));
       showToast({ title: '次に再生に追加しました', artist: item.title, artwork: item.thumbnail });
       if (panelType === 'queue') renderQueuePanelContent();
     });
     add('キューに追加', async () => {
-      panelCustomItems = await window.lunar.enqueueQueue(serializeQueueItem(item));
+      panelQueue = await window.lunar.enqueueQueue(serializeQueueItem(item));
       showToast({ title: 'キューに追加しました', artist: item.title, artwork: item.thumbnail });
       if (panelType === 'queue') renderQueuePanelContent();
     });
     add('プレイリストに追加', () => openPlaylistPicker(item));
-    if (panelType === 'queue') {
+    const qDispIdx = panelQueue.index >= 0 && panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id === currentVideoId
+      ? panelQueue.items.findIndex((i) => i.id === item.id)
+      : panelOfficialItems.findIndex((i) => i.id === item.id);
+    if (panelType === 'queue' && qDispIdx > panelCurrentIndex) {
       add('先頭に移動', async () => {
-        panelCustomItems = await window.lunar.moveQueueFront(item.id).catch(() => panelCustomItems);
+        panelQueue = await window.lunar.moveQueueFront(item.id).catch(() => panelQueue);
         renderQueuePanelContent();
       });
       add('キューから削除', async () => {
-        panelCustomItems = await window.lunar.removeFromQueue(item.id).catch(() => panelCustomItems);
+        panelQueue = await window.lunar.removeFromQueue(item.id).catch(() => panelQueue);
         renderQueuePanelContent();
       });
     }
@@ -1762,7 +1765,9 @@ function updateLyricsActive(force) {
     if (el) els.sidePanelBody.scrollTop = el.offsetTop - els.sidePanelBody.clientHeight / 2;
   }
 }
-let panelCustomItems = [];
+let panelQueue = { items: [], index: -1 };
+let panelOfficialItems = [];
+let panelCurrentIndex = -1;
 function makeCurrentQueueRow(item) {
   const row = document.createElement('div');
   row.className = 'search-row current';
@@ -1788,10 +1793,12 @@ function makeCurrentQueueRow(item) {
   row.append(wrap, meta);
   return row;
 }
-// One unified queue list: current track first, then the effective next
-// tracks (our seeded queue when play-next/enqueue was used, otherwise the
-// guest's own queue remainder). Drag-reorder applies to the seeded list.
-function renderUnifiedQueue(container, currentItem, nextItems, customActive) {
+// One unified queue list showing the full sequence (already-played prefix,
+// current track in place, then upcoming tracks) and scrolling the current
+// track into view. Drag-reorder applies to upcoming rows of the seeded
+// queue; in guest mode the list is display-only.
+function renderUnifiedQueue(container, rows, currentIndex, customActive) {
+  panelCurrentIndex = currentIndex;
   container.textContent = '';
   const head = document.createElement('div');
   head.className = 'section-head';
@@ -1805,7 +1812,7 @@ function renderUnifiedQueue(container, currentItem, nextItems, customActive) {
     clearBtn.className = 'suggest-clear';
     clearBtn.textContent = 'すべて削除';
     clearBtn.addEventListener('click', async () => {
-      panelCustomItems = await window.lunar.clearCustomQueue();
+      panelQueue = await window.lunar.clearCustomQueue();
       renderQueuePanelContent();
     });
     head.appendChild(clearBtn);
@@ -1813,10 +1820,9 @@ function renderUnifiedQueue(container, currentItem, nextItems, customActive) {
   container.appendChild(head);
   const wrap = document.createElement('div');
   wrap.className = 'section-items';
-  if (currentItem) wrap.appendChild(makeCurrentQueueRow(currentItem));
-  nextItems.forEach((item, i) => {
-    const row = makeRow(item, i);
-    if (customActive) {
+  rows.forEach((item, i) => {
+    const row = i === currentIndex ? makeCurrentQueueRow(item) : makeRow(item, i);
+    if (customActive && i > currentIndex) {
       row.draggable = true;
       row.dataset.cidx = String(i);
       row.title = 'ドラッグで並べ替え';
@@ -1828,26 +1834,36 @@ function renderUnifiedQueue(container, currentItem, nextItems, customActive) {
       row.addEventListener('drop', async (e) => {
         e.preventDefault();
         const from = Number(e.dataTransfer.getData('text/plain'));
-        if (Number.isNaN(from) || from === i) return;
-        const moved = panelCustomItems.splice(from, 1)[0];
-        panelCustomItems.splice(i, 0, moved);
-        panelCustomItems = await window.lunar.setCustomQueue(panelCustomItems);
+        if (Number.isNaN(from) || from === i || from <= currentIndex || i <= currentIndex) return;
+        const moved = panelQueue.items.splice(from, 1)[0];
+        panelQueue.items.splice(i, 0, moved);
+        panelQueue = await window.lunar.setCustomQueue({ items: panelQueue.items, index: panelQueue.index });
         renderQueuePanelContent();
       });
     }
     wrap.appendChild(row);
   });
   container.appendChild(wrap);
+  if (currentIndex >= 0 && rows[currentIndex]) {
+    requestAnimationFrame(() => {
+      const cur = wrap.children[currentIndex];
+      if (!cur) return;
+      const bodyRect = els.sidePanelBody.getBoundingClientRect();
+      const rowRect = cur.getBoundingClientRect();
+      els.sidePanelBody.scrollTop += rowRect.top - bodyRect.top - 90;
+    });
+  }
 }
 async function renderQueuePanelContent() {
   const seq = ++panelSeq;
   els.sidePanelBody.textContent = '';
-  panelCustomItems = await window.lunar.getCustomQueue().catch(() => []);
+  const qs = await window.lunar.getCustomQueue().catch(() => null);
+  if (qs && Array.isArray(qs.items)) panelQueue = qs;
   if (seq !== panelSeq || panelType !== 'queue') return;
   const box = document.createElement('div');
   els.sidePanelBody.appendChild(box);
   if (!currentVideoId) {
-    renderUnifiedQueue(box, null, panelCustomItems, panelCustomItems.length > 0);
+    if (panelQueue.items.length) renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
     return;
   }
   renderSkeletons(box, 6);
@@ -1859,27 +1875,27 @@ async function renderQueuePanelContent() {
     return;
   }
   const official = (res.page.sections || []).flatMap((s) => s.items || []);
-  const curIdx = official.findIndex((i) => i.id === currentVideoId);
-  const currentItem = curIdx >= 0
-    ? official[curIdx]
-    : { kind: 'song', id: currentVideoId, title: currentTitleText, subtitle: currentArtistText, thumbnail: els.art ? els.art.src : '' };
-  const customActive = panelCustomItems.length > 0;
-  const nextItems = customActive
-    ? panelCustomItems
-    : official.filter((i) => i.id !== currentVideoId);
-  renderUnifiedQueue(box, currentItem, nextItems, customActive);
-  els.sidePanelBody.scrollTop = 0;
+  panelOfficialItems = official;
+  const seeded = panelQueue.index >= 0 && panelQueue.items.length > 0
+    && panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id === currentVideoId;
+  if (seeded) {
+    renderUnifiedQueue(box, panelQueue.items, panelQueue.index, true);
+  } else {
+    const curIdx = official.findIndex((i) => i.id === currentVideoId);
+    renderUnifiedQueue(box, official, curIdx, false);
+  }
 }
 async function openQueuePanel() {
   if (panelType === 'queue') { closeSidePanel(); return; }
   openSidePanelShell('queue', 'Up next');
   if (!currentVideoId) {
     els.sidePanelStatus.textContent = '曲を再生してください';
-    panelCustomItems = await window.lunar.getCustomQueue().catch(() => []);
-    if (panelCustomItems.length) {
+    const qs = await window.lunar.getCustomQueue().catch(() => null);
+    if (qs && Array.isArray(qs.items)) panelQueue = qs;
+    if (panelQueue.items.length) {
       const box = document.createElement('div');
       els.sidePanelBody.appendChild(box);
-      renderUnifiedQueue(box, null, panelCustomItems, true);
+      renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
     }
     return;
   }
