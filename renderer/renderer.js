@@ -1690,7 +1690,8 @@ async function showSuggestions() {
         panel.appendChild(suggestLabel('最近再生した曲'));
         items.forEach((it) => panel.appendChild(suggestRow(it.title, it.subtitle || '', it.thumbnail, () => {
           hideSuggestions();
-          window.lunar.playVideo(it.id, it.playlistId || '');
+          optimisticPlay(it);
+          window.lunar.playVideo(it.id, it.playlistId || '', serializeQueueItem(it));
         })));
       }
       }
@@ -1992,16 +1993,22 @@ window.lunar.onState((s) => {
   currentAlbumId = s.albumId || '';
   els.artist.classList.toggle('clickable', !!currentArtistId);
   els.album.classList.toggle('clickable', !!currentAlbumId);
-  if (s.title) { els.title.textContent = s.title; els.miniTitle.textContent = s.title; currentTitleText = s.title; }
-  if (s.artist) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
-  currentTimeSec = s.currentTime || 0;
-  currentDurationSec = s.duration || 0;
-  lastStateAt = Date.now();
-  currentRate = s.playbackRate || 1;
-  isPlayingState = !s.paused && !s.isAd;
-  els.album.textContent = s.album || '';
+  // While a clicked track is still loading, guest state may briefly keep
+  // reporting the previous track; don't let it overwrite the optimistic
+  // title/artwork/progress that were shown instantly on click.
+  const staleForPending = !!pendingOptimisticId && s.videoId !== pendingOptimisticId;
+  if (s.title && !staleForPending) { els.title.textContent = s.title; els.miniTitle.textContent = s.title; currentTitleText = s.title; }
+  if (s.artist && !staleForPending) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
+  if (!staleForPending) {
+    currentTimeSec = s.currentTime || 0;
+    currentDurationSec = s.duration || 0;
+    lastStateAt = Date.now();
+    currentRate = s.playbackRate || 1;
+    isPlayingState = !s.paused && !s.isAd;
+    els.album.textContent = s.album || '';
+  }
 
-  const art = s.artwork || '';
+  const art = staleForPending ? lastStateArtwork : (s.artwork || '');
   if (art && art !== lastStateArtwork) {
     lastStateArtwork = art;
     els.miniArt.src = art;
@@ -2045,18 +2052,20 @@ window.lunar.onState((s) => {
   els.likeBtn.classList.toggle('active', !!s.liked);
   els.barLike.classList.toggle('active', !!s.liked);
 
-  duration = s.duration || 0;
-  els.durTime.textContent = fmt(duration);
-  els.curTime.textContent = fmt(s.currentTime);
-  const pct = duration > 0 ? (s.currentTime / duration) * 100 : 0;
-  if (!seeking) {
-    els.seek.value = String(Math.round(pct * 10));
-    updateSeekFill(pct);
-  }
-  els.miniSeekFill.style.width = `${pct}%`;
-  document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => el.classList.remove('current'));
-  if (s.videoId) {
-    document.querySelectorAll(`[data-vid="${CSS.escape(s.videoId)}"]`).forEach((el) => el.classList.add('current'));
+  if (!staleForPending) {
+    duration = s.duration || 0;
+    els.durTime.textContent = fmt(duration);
+    els.curTime.textContent = fmt(s.currentTime);
+    const pct = duration > 0 ? (s.currentTime / duration) * 100 : 0;
+    if (!seeking) {
+      els.seek.value = String(Math.round(pct * 10));
+      updateSeekFill(pct);
+    }
+    els.miniSeekFill.style.width = `${pct}%`;
+    document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => el.classList.remove('current'));
+    if (s.videoId) {
+      document.querySelectorAll(`[data-vid="${CSS.escape(s.videoId)}"]`).forEach((el) => el.classList.add('current'));
+    }
   }
   if (panelType === 'lyrics') updateLyricsActive(false);
   if (document.activeElement !== els.volume) els.volume.value = String(Math.round((s.volume ?? 0.8) * 100));
