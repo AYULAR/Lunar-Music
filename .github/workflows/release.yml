@@ -1,0 +1,97 @@
+name: Release builds
+
+# Push a version tag (e.g. v0.1.0) to build all platforms and publish
+# them as a GitHub Release. Bump "version" in package.json first so the
+# artifact names match the tag.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: portable
+            yt_dlp_asset: yt-dlp.exe
+            yt_dlp_name: yt-dlp.exe
+          - os: ubuntu-latest
+            target: AppImage
+            yt_dlp_asset: yt-dlp_linux
+            yt_dlp_name: yt-dlp
+          - os: macos-latest
+            target: dmg
+            yt_dlp_asset: yt-dlp_macos
+            yt_dlp_name: yt-dlp
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch bundled yt-dlp / ffmpeg
+        shell: bash
+        run: |
+          mkdir -p build-resources/yt-dlp
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -L --fail --retry 3 \
+              "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${{ matrix.yt_dlp_asset }}" \
+              -o "build-resources/yt-dlp/${{ matrix.yt_dlp_name }}"
+            curl -L --fail --retry 3 \
+              "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" \
+              -o ffmpeg.zip
+            python -c "import zipfile; z=zipfile.ZipFile('ffmpeg.zip'); n=[x for x in z.namelist() if x.endswith('/bin/ffmpeg.exe')][0]; open('build-resources/yt-dlp/ffmpeg.exe','wb').write(z.read(n))"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            curl -L --fail --retry 3 \
+              "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${{ matrix.yt_dlp_asset }}" \
+              -o "build-resources/yt-dlp/${{ matrix.yt_dlp_name }}"
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+            cp "$(which ffmpeg)" build-resources/yt-dlp/ffmpeg
+          else
+            curl -L --fail --retry 3 \
+              "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${{ matrix.yt_dlp_asset }}" \
+              -o "build-resources/yt-dlp/${{ matrix.yt_dlp_name }}"
+            brew install ffmpeg
+            cp "$(brew --prefix ffmpeg)/bin/ffmpeg" build-resources/yt-dlp/ffmpeg
+          fi
+          chmod +x build-resources/yt-dlp/* || true
+          ls -la build-resources/yt-dlp
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (${{ matrix.target }})
+        run: npx electron-builder --${{ matrix.os == 'windows-latest' && 'win' || matrix.os == 'macos-latest' && 'mac' || 'linux' }} ${{ matrix.target }} --x64
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunar-${{ matrix.os }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
