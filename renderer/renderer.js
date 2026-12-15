@@ -9,7 +9,7 @@ const els = {
   modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
   playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'),
   nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
-  queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), speedBtn: $('speedBtn'),
+  queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
   playerView: $('playerView'), playerDetails: $('playerDetails'),
@@ -599,6 +599,19 @@ function setNav(name) {
   });
 }
 let expandedCloseTimer = null;
+function syncTheaterBtn() {
+  const on = document.body.classList.contains('theater');
+  if (els.theaterBtn) {
+    els.theaterBtn.classList.toggle('active', on);
+    els.theaterBtn.title = on ? 'シアターモードを終了' : 'シアターモード';
+  }
+}
+function toggleTheater(force) {
+  const on = force !== undefined ? force : !document.body.classList.contains('theater');
+  if (on && !document.body.classList.contains('expanded')) openExpanded();
+  document.body.classList.toggle('theater', on);
+  syncTheaterBtn();
+}
 function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
   document.body.classList.remove('closing');
@@ -613,7 +626,8 @@ function closeExpanded() {
   const dur = reduceMotionSetting ? 0 : 190;
   expandedCloseTimer = setTimeout(() => {
     expandedCloseTimer = null;
-    document.body.classList.remove('expanded', 'closing');
+    document.body.classList.remove('expanded', 'closing', 'theater');
+    syncTheaterBtn();
     if (expandedMedia === 'video') setVideoMode(false);
   }, dur);
 }
@@ -1223,6 +1237,7 @@ function openShortcutsModal() {
     ['ミュート切替', '<kbd>M</kbd>'],
     ['次の曲／前の曲', '<kbd>N</kbd><kbd>P</kbd>'],
     ['キューを開く', '<kbd>Q</kbd>'],
+    ['シアターモード切替', '<kbd>T</kbd>'],
     ['検索にフォーカス', '<kbd>/</kbd><kbd>Ctrl/⌘ K</kbd>'],
     ['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>'],
     ['マウスサイドボタン', '戻る／進む'],
@@ -2395,11 +2410,13 @@ function syncPanelBtnStates() {
 function closeSidePanel() {
   panelType = '';
   els.sidePanel.hidden = true;
+  els.sidePanel.classList.remove('lyrics-mode');
   syncPanelBtnStates();
 }
 function openSidePanelShell(type, title) {
   panelType = type;
   els.sidePanel.hidden = false;
+  els.sidePanel.classList.toggle('lyrics-mode', type === 'lyrics');
   els.sidePanelTitle.textContent = title;
   els.sidePanelStatus.textContent = '';
   syncPanelBtnStates();
@@ -2647,6 +2664,12 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   const h = document.createElement('h3');
   h.className = 'section-title';
   h.textContent = 'キュー';
+  if (rows.length) {
+    const cnt = document.createElement('span');
+    cnt.className = 'q-count';
+    cnt.textContent = `${rows.length}曲`;
+    h.appendChild(cnt);
+  }
   head.appendChild(h);
   if (customActive) {
     const clearBtn = document.createElement('button');
@@ -2669,6 +2692,16 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
       row.classList.add('queue-flash');
       flashRow = row;
     }
+    const lead = document.createElement('span');
+    if (i === currentIndex) {
+      lead.className = 'q-eq';
+      lead.innerHTML = '<i></i><i></i><i></i>';
+    } else {
+      lead.className = 'q-index';
+      lead.textContent = String(i + 1).padStart(2, '0');
+      if (i < currentIndex) row.classList.add('q-played');
+    }
+    row.prepend(lead);
     row.dataset.cidx = String(i);
     row.classList.add('queue-draggable');
     if (customActive) row.title = 'ドラッグで並べ替え';
@@ -3110,6 +3143,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'n') playNextAction();
   else if (k === 'p') prevAction();
   else if (k === 'q') openQueuePanel();
+  else if (k === 't') toggleTheater();
   else if (e.key === '?') openShortcutsModal();
   else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
 });
@@ -3220,6 +3254,7 @@ document.addEventListener('keydown', (e) => {
   if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return; }
   if (!els.searchSuggest.hidden) { hideSuggestions(); return; }
   if (panelType) { closeSidePanel(); return; }
+  if (document.body.classList.contains('theater')) { toggleTheater(false); return; }
   if (document.body.classList.contains('expanded')) closeExpanded();
 });
 els.barShuffle.addEventListener('click', () => window.lunar.shuffle());
@@ -3316,6 +3351,7 @@ els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
   return { ok: true, page: { title: '設定', subtitle: '', thumbnail: '', kind: 'settings', sections: [] } };
 }, { kind: 'settings' }));
 els.queueBtn.addEventListener('click', () => openQueuePanel());
+els.theaterBtn.addEventListener('click', () => toggleTheater());
 els.lyricsBtn.addEventListener('click', () => openLyricsPanel());
 els.sidePanelClose.addEventListener('click', closeSidePanel);
 els.sidePanelBody.addEventListener('wheel', () => { lyricsManualAt = Date.now(); }, { passive: true });

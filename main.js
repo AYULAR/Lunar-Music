@@ -384,6 +384,18 @@ function guestMute() {
   }
   return true;
 }
+function guestSetMuted(on) {
+  var v = document.querySelector('video');
+  if (!v) return true;
+  if (window.__lunarGraph) {
+    window.__lunarMuted = !!on;
+    var target = window.__lunarMuted ? 0 : (window.__lunarVol != null ? window.__lunarVol : v.volume);
+    window.__lunarGraph.vol.gain.setTargetAtTime(target, window.__lunarGraph.ac.currentTime, 0.02);
+  } else {
+    v.muted = !!on;
+  }
+  return true;
+}
 function guestApplyAudio(st) {
   window.__lunarSettings = st;
   var v = document.querySelector('video');
@@ -678,8 +690,9 @@ function startPolling() {
           // seeded queue. If the guest moved on its own while a seeded
           // queue is active, walk our index: adopt the expected next track
           // if the guest landed on it, otherwise play it ourselves.
+          let suppressSend = false;
           if (prevPolledVideoId && state.videoId && state.videoId !== prevPolledVideoId
-              && pendingPlayVideoId !== state.videoId && !state.isAd && queueIndex >= 0) {
+              && !pendingPlayVideoId && !state.isAd && queueIndex >= 0) {
             const expected = queueList[queueIndex + 1];
             if (expected && expected.id === state.videoId) {
               queueIndex++;
@@ -687,6 +700,10 @@ function startPolling() {
               queueIndex++;
               const item = queueList[queueIndex];
               console.log('[lunar] seeded queue overrides guest auto-advance:', item.id);
+              // The guest briefly starts its own next track: pause it
+              // and don't let its state reach the UI/history/notifications.
+              suppressSend = true;
+              runInGuest(guest, guestPause).catch(() => {});
               requestPlayVideo(item.id, item.playlistId || '', item).catch(() => {});
             } else {
               resetQueueSeed();
@@ -703,8 +720,8 @@ function startPolling() {
             guest.webContents.loadURL(`https://music.youtube.com/watch?v=${pendingPlayVideoId}`)
               .catch((err) => console.log('[lunar] retry loadURL failed:', err.message));
           }
-          registerYtmHistory(state);
-          maybeNotify(state);
+          if (!suppressSend) registerYtmHistory(state);
+          if (!suppressSend) maybeNotify(state);
           const savedVol = loadSettings().volume;
           if (savedVol != null && Math.abs((state.volume || 0) - savedVol) > 0.02 && Date.now() - lastVolumeApplyAt > 1500) {
             lastVolumeApplyAt = Date.now();
@@ -729,7 +746,7 @@ function startPolling() {
               console.log(`[lunar:state] id=${state.videoId} paused=${state.paused} ad=${state.isAd} mut=${state.muted} vol=${state.volume} t=${state.currentTime.toFixed(1)}/${state.duration.toFixed(1)} title="${state.title}" artist="${state.artist}" art=${state.artwork ? 'yes' : 'no'}`);
             }
           }
-          if (win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
+          if (!suppressSend && win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
           delay = state.paused ? (state.videoId ? 1000 : 3000) : 500;
         }
       }
@@ -1473,31 +1490,37 @@ async function restorePlaybackState() {
   const list = ps.playlistId && /^[A-Za-z0-9_-]+$/.test(String(ps.playlistId)) ? `&list=${ps.playlistId}` : '';
   if (loadSettings().playbackEngine === 'mpv') {
     await requestPlayVideo(ps.videoId, ps.playlistId || '', ps.meta || null);
+    // Restore always starts paused; pause right away to avoid an
+    // audible blip, then seek while paused.
+    await playerPause().catch(() => {});
     if (ps.positionSec > 2) {
-      setTimeout(() => playerSeek(Math.min(ps.positionSec, Math.max(0, (ps.durationSec || ps.positionSec + 2) - 2))), 2500);
+      setTimeout(() => playerSeek(Math.min(ps.positionSec, Math.max(0, (ps.durationSec || ps.positionSec + 2) - 2))), 800);
     }
-    // Restore always starts paused; the user presses play when ready.
-    setTimeout(() => playerPause(), 3500);
     console.log('[lunar] playback state restored (mpv, paused):', ps.videoId);
     return;
   }
+  // Silence autoplay as early as possible: mute at dom-ready (before
+  // media starts), then pause at first sight of the restored track.
+  guest.webContents.once('dom-ready', () => { runInGuest(guest, guestSetMuted, true).catch(() => {}); });
   guest.webContents.loadURL(`https://music.youtube.com/watch?v=${ps.videoId}${list}`).catch(() => {});
   const deadline = Date.now() + 25000;
   let applied = false;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 600));
-    if (!guest || guest.webContents.isDestroyed() || guest.webContents.isLoading()) continue;
+    await new Promise((r) => setTimeout(r, 250));
+    if (!guest || guest.webContents.isDestroyed()) continue;
     const s = await runInGuest(guest, guestGetState).catch(() => null);
-    if (!s || s.videoId !== ps.videoId || !s.duration) continue;
+    if (!s || s.videoId !== ps.videoId) continue;
+    await runInGuest(guest, guestPause);
+    await runInGuest(guest, guestSetMuted, true);
+    if (!s.duration) continue;
     if (ps.positionSec > 2) {
       await runInGuest(guest, guestSeek, Math.min(ps.positionSec, Math.max(0, s.duration - 2)));
     }
-    // Restore always starts paused (the guest may autoplay on load).
-    await runInGuest(guest, guestPause);
     applied = true;
     break;
   }
   if (!applied) return;
+  await runInGuest(guest, guestSetMuted, false).catch(() => {});
   try {
     if (ps.shuffle) {
       await runInGuest(guest, guestClick, 'shuffle');
