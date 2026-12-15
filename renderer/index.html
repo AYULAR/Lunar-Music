@@ -12,17 +12,15 @@
     <div class="splash-inner">
       <svg class="splash-moon" viewBox="0 0 120 120">
         <defs>
-          <linearGradient id="splashMoonGrad" x1="0" y1="0" x2="1" y2="0">
-            <stop id="splashStopA" offset="30%" stop-color="rgba(255,255,255,.14)"/>
-            <stop id="splashStopB" offset="100%" stop-color="#f2e3bb"/>
+          <linearGradient id="splashIconGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#8b4fb0"/>
+            <stop offset="45%" stop-color="#c05f8e"/>
+            <stop offset="100%" stop-color="#e8766f"/>
           </linearGradient>
         </defs>
-        <circle class="splash-orbit-outer" cx="60" cy="60" r="54"/>
-        <g class="splash-orbit-spin">
-          <circle class="splash-orbit" cx="60" cy="60" r="46"/>
-          <circle class="splash-sat" cx="60" cy="14" r="2.2"/>
-        </g>
-        <circle class="splash-disc" cx="60" cy="60" r="34" fill="url(#splashMoonGrad)"/>
+        <path class="splash-crescent-fill" d="M73.6 27.7 A40 40 0 1 0 73.6 92.3 A34 34 0 1 1 73.6 27.7 Z" fill="url(#splashIconGrad)"/>
+        <path class="splash-crescent-line" pathLength="100" d="M73.6 27.7 A40 40 0 1 0 73.6 92.3 A34 34 0 1 1 73.6 27.7 Z" fill="none" stroke="url(#splashIconGrad)" stroke-width="2" stroke-linecap="round"/>
+        <path class="splash-play" d="M67 43 L86 60 L67 77 Z" fill="url(#splashIconGrad)" stroke="url(#splashIconGrad)" stroke-width="7" stroke-linejoin="round"/>
       </svg>
       <div class="splash-brand"><span>L</span><span>u</span><span>n</span><span>a</span><span>r</span></div>
       <div class="splash-sub">MUSIC</div>
