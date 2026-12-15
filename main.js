@@ -83,13 +83,26 @@ function guestGetState() {
     }
   }
   var likeBtn = document.querySelector('ytmusic-like-button-renderer button, .like-button');
-  var artistLink = document.querySelector('ytmusic-player-bar .subtitle a[href*="/channel/"]');
-  var albumLink = document.querySelector('ytmusic-player-bar .subtitle a[href*="/album/"]');
+  var artistLink = document.querySelector('ytmusic-player-bar .subtitle a[href*="/channel/"], ytmusic-player-controls .byline a[href*="/channel/"]');
+  var albumLink = document.querySelector('ytmusic-player-bar .subtitle a[href*="/album/"], ytmusic-player-controls .byline a[href*="/album/"]');
   var idFrom = function (a, seg) {
     if (!a) return '';
     var m = a.href.match(new RegExp('/' + seg + '/([A-Za-z0-9_-]+)'));
     return m ? m[1] : '';
   };
+  var artistId = idFrom(artistLink, 'channel');
+  if (!artistId) {
+    // Newer guest DOM has no /channel/ anchors in the byline; the
+    // selected queue item's byline runs carry the official browseId.
+    var qItem = document.querySelector('ytmusic-player-queue-item[selected]');
+    var runs = qItem && qItem.data && qItem.data.longBylineText && qItem.data.longBylineText.runs;
+    if (runs) {
+      for (var ri = 0; ri < runs.length; ri++) {
+        var be = runs[ri].navigationEndpoint && runs[ri].navigationEndpoint.browseEndpoint;
+        if (be && be.browseId) { artistId = be.browseId; break; }
+      }
+    }
+  }
   var params = new URLSearchParams(location.search);
   return {
     href: location.href,
@@ -107,7 +120,7 @@ function guestGetState() {
     shuffleActive: shOn,
     repeatLabel: rpBtn ? (rpBtn.getAttribute('aria-label') || '') : '',
     liked: likeBtn ? (likeBtn.getAttribute('aria-pressed') === 'true' || likeBtn.classList.contains('active')) : false,
-    artistId: idFrom(artistLink, 'channel'),
+    artistId: artistId,
     albumId: idFrom(albumLink, 'album'),
     isAd: !!document.querySelector('.ad-showing')
   };
