@@ -190,6 +190,9 @@ function applyVisualizer(on) {
   visualizerSetting = !!on;
   syncVizState();
 }
+function applyUnofficialNote(on) {
+  document.body.classList.toggle('hide-unofficial', !on);
+}
 function applyVizIntensity(v) {
   const n = Number(v);
   document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
@@ -1475,6 +1478,7 @@ function renderSettingsPage() {
   }
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
+  toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; save({ showUnofficialNote: v }); applyUnofficialNote(v); });
   toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; save({ apiEnabled: v }); });
   const apiPortRow = row(general, 'APIポート');
   const apiPortSel = document.createElement('select');
@@ -2294,6 +2298,7 @@ async function openLyricsPanel() {
 }
 
 let lastToastId = '';
+let pendingToast = null;
 let toastTimer = null;
 function showToast(s) {
   if (currentSettings && currentSettings.toastEnabled === false) return;
@@ -2315,10 +2320,22 @@ window.lunar.onState((s) => {
   if (s.videoId && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
-    if (!firstToast && s.title) showToast(s);
+    // On auto-advance the first packet for the new track can still carry
+    // the previous track's MediaSession title; toasting that shows the
+    // wrong song for 4.5s. Defer until the title actually changes.
+    if (!firstToast && s.title && s.title !== currentTitleText) showToast(s);
+    else if (!firstToast) pendingToast = { id: s.videoId, title: s.title || '', at: Date.now() };
     const wantRate = currentSettings && currentSettings.playbackRate;
     if (wantRate && Math.abs((s.playbackRate || 1) - wantRate) > 0.01 && !s.isAd) {
       window.lunar.setSpeed(wantRate);
+    }
+  } else if (pendingToast && s.videoId === pendingToast.id) {
+    if (s.title && s.title !== pendingToast.title) {
+      pendingToast = null;
+      showToast(s);
+    } else if (Date.now() - pendingToast.at > 3000) {
+      pendingToast = null;
+      if (s.title) showToast(s);
     }
   }
   els.speedBtn.textContent = fmtSpeed(s.playbackRate);
@@ -2427,7 +2444,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyUnofficialNote(st.showUnofficialNote !== false); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -2809,7 +2826,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyUnofficialNote(st.showUnofficialNote !== false); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());

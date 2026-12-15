@@ -57,6 +57,7 @@ body {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
 }
 .sidebar-foot { margin-top: auto; padding: 10px; font-size: 11px; color: var(--sub); letter-spacing: .08em; }
+body.hide-unofficial #unofficialNote { display: none; }
 #mainCol { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
 @media (max-width: 900px) {
   #sidebar { width: 66px; padding: 18px 9px; }

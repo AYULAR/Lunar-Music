@@ -630,7 +630,16 @@ function startPolling() {
         if (win && !win.webContents.isDestroyed()) win.webContents.send('player-state', state);
         delay = mpvState.paused ? 1000 : 500;
       } else if (guest && !guest.webContents.isDestroyed() && !guest.webContents.isLoading()) {
-        const state = await runInGuest(guest, guestGetState);
+        let state = await runInGuest(guest, guestGetState);
+        if (state && prevPolledVideoId && state.videoId && state.videoId !== prevPolledVideoId
+            && lastState && state.title && state.title === lastState.title && !state.isAd) {
+          // MediaSession metadata lags the URL change on auto-advance;
+          // give it a moment so the new id is never paired with the old
+          // track's title (wrong toast/mini-title for a few seconds).
+          await new Promise((r) => setTimeout(r, 300));
+          const fresh = await runInGuest(guest, guestGetState).catch(() => null);
+          if (fresh && fresh.videoId === state.videoId) state = fresh;
+        }
         if (state) {
           lastState = state;
           // Guest auto-advance (track ended) would otherwise ignore our
@@ -1191,7 +1200,7 @@ const SETTINGS_DEFAULTS = {
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
-  discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, sidebarPlaylistsCollapsed: false
+  discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, showUnofficialNote: true, sidebarPlaylistsCollapsed: false
 };
 let appSettings = null;
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
