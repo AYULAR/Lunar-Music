@@ -125,6 +125,16 @@ function applyAccentFromArtwork(url) {
     root.setProperty('--accent', `rgb(${rgb})`);
   });
 }
+const themeMedia = window.matchMedia('(prefers-color-scheme: light)');
+let themeMode = 'dark';
+function applyTheme(mode) {
+  themeMode = mode || 'dark';
+  const effective = themeMode === 'light' || (themeMode === 'system' && themeMedia.matches) ? 'light' : 'dark';
+  document.body.classList.toggle('light', effective === 'light');
+}
+themeMedia.addEventListener('change', () => {
+  if (themeMode === 'system') applyTheme('system');
+});
 function applyLyricsSize(px) {
   const v = Math.max(12, Math.min(22, Number(px) || 15));
   document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
@@ -1000,7 +1010,7 @@ function renderSettingsPage() {
   let saveTimer = null;
   const save = (patch) => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => { currentSettings = await window.lunar.setSettings(patch); }, 200);
+    saveTimer = setTimeout(async () => { currentSettings = await window.lunar.setSettings(patch); if (patch && patch.theme) applyTheme(patch.theme); }, 200);
   };
   const group = (title) => {
     const g = document.createElement('div');
@@ -1102,6 +1112,20 @@ function renderSettingsPage() {
       startRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
     });
     startRow.appendChild(b);
+  }
+  const themeRow = row(general, 'テーマ');
+  for (const [mode, label] of [['dark', 'ダーク'], ['light', 'ライト'], ['system', '自動（OS連動）']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (((st.theme || 'dark') === mode) ? ' active' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      st.theme = mode;
+      save({ theme: mode });
+      applyTheme(mode);
+      themeRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
+    });
+    themeRow.appendChild(b);
   }
   const speedRow = row(general, '再生速度（既定）');
   for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
@@ -2030,6 +2054,7 @@ window.lunar.getSettings().then((st) => {
   currentSettings = st;
   if (st && st.accentColor) applyManualAccent(st.accentColor);
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
+  if (st) applyTheme(st.theme);
 }).catch(() => {});
 
 function loadSidebarPlaylists() {
@@ -2326,6 +2351,7 @@ else if (startView === 'queue') {
     currentSettings = st;
     if (st && st.accentColor) applyManualAccent(st.accentColor);
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
+    if (st) applyTheme(st.theme);
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
 }
