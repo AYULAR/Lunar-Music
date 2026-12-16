@@ -387,8 +387,8 @@ async function guestApplyAudio(st) {
   window.__lunarSettings = st;
   var v = document.querySelector('video');
   if (!v) return false;
-  if (!st.eqEnabled && !st.skipSilence && st.visualizer !== true && !Number(st.pitchSemitones) && !st.outputDeviceId && !window.__lunarGraph) return true;
-  if (!window.__lunarGraph && !st.eqEnabled && !st.skipSilence && st.visualizer !== true && !Number(st.pitchSemitones) && st.outputDeviceId) {
+  if (!st.eqEnabled && !st.skipSilence && st.visualizer !== true && !Number(st.pitchSemitones) && !st.loudnessNormalize && !st.outputDeviceId && !window.__lunarGraph) return true;
+  if (!window.__lunarGraph && !st.eqEnabled && !st.skipSilence && st.visualizer !== true && !Number(st.pitchSemitones) && !st.loudnessNormalize && st.outputDeviceId) {
     if (window.__lunarSinkId !== st.outputDeviceId) {
       window.__lunarSinkId = st.outputDeviceId;
       try { if (v.setSinkId) v.setSinkId(st.outputDeviceId).catch(function () {}); } catch (e) {}
@@ -401,6 +401,7 @@ async function guestApplyAudio(st) {
       var ac = new AC();
       var src = ac.createMediaElementSource(v);
       var pre = ac.createGain();
+      var norm = ac.createGain();
       var vol = ac.createGain();
       var comp = ac.createDynamicsCompressor();
       var bands = [60, 230, 910, 3400, 10000].map(function (f) {
@@ -419,12 +420,13 @@ async function guestApplyAudio(st) {
       bypass.connect(pre);
       var node = pre;
       bands.forEach(function (b) { node.connect(b); node = b; });
-      node.connect(comp);
+      node.connect(norm);
+      norm.connect(comp);
       comp.connect(vol);
       vol.connect(ac.destination);
       comp.connect(an);
       window.__lunarGraph = {
-        ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an,
+        ac: ac, src: src, pre: pre, norm: norm, vol: vol, comp: comp, bands: bands, an: an,
         bypass: bypass, shiftGain: shiftGain, shifter: null, _video: v,
         _pitchWired: false, _shifterPromise: null, _pitchStopTimer: null
       };
@@ -527,6 +529,32 @@ async function guestApplyAudio(st) {
   });
   var preLin = Math.pow(10, (st.eqEnabled ? (st.preampDb || 0) : 0) / 20);
   g.pre.gain.setTargetAtTime(preLin, now, 0.05);
+  if (g.norm) {
+    var normGain = 1;
+    if (st.loudnessNormalize) {
+      var curVid = new URLSearchParams(location.search).get('v') || '';
+      var ldb = window.__lunarLoudnessMap && curVid ? window.__lunarLoudnessMap[curVid] : undefined;
+      if (typeof ldb !== 'number' || !isFinite(ldb)) {
+        try {
+          var mp = document.querySelector('#movie_player');
+          var pr = mp && mp.getPlayerResponse && mp.getPlayerResponse();
+          var pdb = pr && pr.playerConfig && pr.playerConfig.audioConfig && pr.playerConfig.audioConfig.loudnessDb;
+          if (typeof pdb === 'number' && isFinite(pdb)) {
+            ldb = pdb;
+            if (curVid) {
+              window.__lunarLoudnessMap = window.__lunarLoudnessMap || {};
+              window.__lunarLoudnessMap[curVid] = pdb;
+            }
+          }
+        } catch (e) {}
+      }
+      if (typeof ldb === 'number' && isFinite(ldb)) {
+        var normDb = Math.max(-12, Math.min(9, -ldb));
+        normGain = Math.pow(10, normDb / 20);
+      }
+    }
+    g.norm.gain.setTargetAtTime(normGain, now, 0.25);
+  }
   if (st.limiter) {
     g.comp.threshold.setTargetAtTime(-14, now, 0.05);
     g.comp.ratio.setTargetAtTime(12, now, 0.05);
@@ -601,6 +629,14 @@ function guestInstallAdHandler() {
           else if (args[0] && args[0].url) url = args[0].url;
           if (url.indexOf('/youtubei/v1/player') === -1) return res;
           return res.clone().json().then(function (data) {
+            try {
+              var lvid = data && data.videoDetails && data.videoDetails.videoId;
+              var ldb = data && data.playerConfig && data.playerConfig.audioConfig && data.playerConfig.audioConfig.loudnessDb;
+              if (lvid && typeof ldb === 'number' && isFinite(ldb)) {
+                window.__lunarLoudnessMap = window.__lunarLoudnessMap || {};
+                window.__lunarLoudnessMap[lvid] = ldb;
+              }
+            } catch (e) {}
             if (pruneAds(data)) {
               return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });
             }

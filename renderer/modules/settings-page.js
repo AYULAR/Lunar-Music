@@ -99,6 +99,7 @@ export function renderSettingsPage(deps) {
   });
   slider(audio, 'プリエンプ', -12, 12, 1, st.preampDb || 0, (v) => `${v} dB`, (v) => { st.preampDb = v; saveSettingsPatch({ preampDb: v }); });
   toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; saveSettingsPatch({ limiter: v }); });
+  toggle(audio, '音量を均一化（ラウドネス正規化）', !!st.loudnessNormalize, (v) => { st.loudnessNormalize = v; saveSettingsPatch({ loudnessNormalize: v }); });
 
   const viz = group('ビジュアライザー');
   toggle(viz, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; saveSettingsPatch({ visualizer: v }); applyVisualizer(v); });

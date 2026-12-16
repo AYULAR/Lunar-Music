@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SETTINGS_DEFAULTS = {
-  eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true,
+  eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true, loudnessNormalize: false,
   fadeInSec: 0, outputDeviceId: '', skipSilence: false,
   toastEnabled: true, startView: 'home', playbackEngine: 'guest',
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,

@@ -284,10 +284,12 @@ function startPolling() {
               queue.reset();
             }
           }
+          const prevVideoBeforeUpdate = prevPolledVideoId;
           if (!suppressSend) {
             lastState = state;
             prevPolledVideoId = state.videoId || prevPolledVideoId;
           }
+          const trackChangedForAudio = !suppressSend && !!state.videoId && state.videoId !== prevVideoBeforeUpdate;
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused && !playlistToggleInFlight) {
             await runInGuest(guest, guestPlay);
           }
@@ -309,7 +311,7 @@ function startPolling() {
             lastVolumeApplyAt = Date.now();
             runInGuest(guest, guestSetVolume, savedVol);
           }
-          if ((st.eqEnabled || st.skipSilence) && Date.now() - lastAudioApplyAt > 2500) {
+          if ((st.loudnessNormalize && trackChangedForAudio) || ((st.eqEnabled || st.skipSilence || st.loudnessNormalize) && Date.now() - lastAudioApplyAt > 2500)) {
             lastAudioApplyAt = Date.now();
             runInGuest(guest, guestApplyAudio, st);
           }
