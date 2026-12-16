@@ -95,7 +95,6 @@ const {
 const { createQueueManager } = require('./src/main/queue');
 const { createDiscordClient } = require('./src/main/discord');
 const { buildMpvAudioFilters, computeMpvPitchConfig } = require('./src/main/mpv-audio');
-const { createStreamResolver } = require('./src/main/stream-resolver');
 const { apiRepeatModeOf, createApiServer } = require('./src/main/api-server');
 const { createTtlCache } = require('./src/main/cache');
 const { createDiskCache } = require('./src/main/disk-cache');
@@ -262,8 +261,6 @@ function startPolling() {
         maybeNotify(state);
         safeSend('player-state', state);
         delay = mpvState.paused ? 1000 : 500;
-      } else if (st.playbackEngine === 'direct') {
-        delay = 1500;
       } else if (guest && !guest.webContents.isDestroyed() && !guest.webContents.isLoading()) {
         let state = await runInGuest(guest, guestGetState);
         if (state && prevPolledVideoId && state.videoId && state.videoId !== prevPolledVideoId
@@ -414,22 +411,6 @@ function createWindow() {
   win.on('hide', () => { winVisible = false; syncGuestVisualizerActive(); });
   win.on('show', () => { winVisible = true; syncGuestVisualizerActive(); });
 
-let corsHeadersInstalled = false;
-function installDirectCorsHeaders() {
-  if (corsHeadersInstalled) return;
-  corsHeadersInstalled = true;
-  session.defaultSession.webRequest.onHeadersReceived({ urls: ['https://*.googlevideo.com/*'] }, (details, cb) => {
-    const headers = { ...(details.responseHeaders || {}) };
-    for (const k of Object.keys(headers)) {
-      const low = k.toLowerCase();
-      if (low === 'access-control-allow-origin' || low === 'access-control-expose-headers') delete headers[k];
-    }
-    headers['access-control-allow-origin'] = ['*'];
-    headers['access-control-expose-headers'] = ['Content-Length, Content-Range'];
-    cb({ responseHeaders: headers });
-  });
-}
-  installDirectCorsHeaders();
   let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
   headersCtrl.install(sess);
@@ -500,23 +481,13 @@ function installDirectCorsHeaders() {
       guest.webContents.loadURL(`https://music.youtube.com/watch?v=${testId}`).catch(() => {});
     }
   });
-  // In direct/mpv mode the guest page is not needed for playback; skip
-  // the heavy initial load (it lazy-loads when Browse mode is opened).
-  const initEngine = loadSettings().playbackEngine;
-  if (initEngine !== 'mpv' && initEngine !== 'direct') {
+  // In mpv mode the guest page is not needed for playback; skip the
+  // heavy initial load (it lazy-loads when Browse mode is opened).
+  if (loadSettings().playbackEngine !== 'mpv') {
     guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
-  } else {
-    if (!playbackRestored) {
-      playbackRestored = true;
-      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
-    }
-    if (!cachesWarmed) {
-      cachesWarmed = true;
-      setTimeout(() => {
-        fetchHomePage().catch(() => {});
-        fetchLibraryPage().catch(() => {});
-      }, 2500);
-    }
+  } else if (!playbackRestored) {
+    playbackRestored = true;
+    restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
   }
   relayout();
   startPolling();
@@ -525,8 +496,7 @@ function installDirectCorsHeaders() {
 /* ------------------------------- IPC ------------------------------- */
 
 async function pushStateNow() {
-  const eng = loadSettings().playbackEngine;
-  if (!guestReady() || eng === 'mpv' || eng === 'direct') return;
+  if (!guestReady() || loadSettings().playbackEngine === 'mpv') return;
   const prevPaused = !!(lastState && lastState.paused);
   const state = await runInGuest(guest, guestGetState).catch(() => null);
   if (state) {
@@ -536,17 +506,12 @@ async function pushStateNow() {
   }
 }
 async function playerToggle() {
-  if (useDirect()) { safeSend('direct-command', { type: 'toggle' }); return true; }
   if (useMpv()) { mpvSend(['cycle', 'pause']); return true; }
   const r = await runInGuest(guest, guestToggle);
   await pushStateNow();
   return r;
 }
 async function playerNext() {
-  if (useDirect()) {
-    const r = await directAdvance(1);
-    return r || { custom: false };
-  }
   const nextItem = queue.advanceItem();
   if (nextItem) {
     await requestPlayVideo(nextItem.id, nextItem.playlistId || '', nextItem);
@@ -567,17 +532,6 @@ async function playerPrev() {
     const r = await playerSeek(0);
     await pushStateNow();
     return r;
-  }
-  if (useDirect()) {
-    const qIdx = queue.getIndex();
-    if (qIdx > 0) {
-      queue.setIndex(qIdx - 1);
-      const item = queue.getList()[qIdx - 1];
-      await requestPlayVideo(item.id, item.playlistId || '', item, { fromPrev: true });
-      return { custom: true, item };
-    }
-    const r = await directAdvance(-1);
-    return r || { custom: false };
   }
   const qIdx = queue.getIndex();
   if (qIdx > 0) {
@@ -642,8 +596,12 @@ ipcMain.handle('player:prev', () => playerPrev());
 function guestReady() {
   return guest && !guest.webContents.isDestroyed();
 }
+function guestLoaded() {
+  if (!guestReady()) return false;
+  const u = guest.webContents.getURL();
+  return !!u && u !== 'about:blank';
+}
 async function playerPlay() {
-  if (useDirect()) { safeSend('direct-command', { type: 'play' }); return true; }
   if (useMpv()) { mpvSend(['set_property', 'pause', false]); return true; }
   if (!guestReady()) return false;
   const r = await runInGuest(guest, guestPlay);
@@ -651,7 +609,6 @@ async function playerPlay() {
   return r;
 }
 async function playerPause() {
-  if (useDirect()) { safeSend('direct-command', { type: 'pause' }); return true; }
   if (useMpv()) { clearMpvFade(); mpvSend(['set_property', 'pause', true]); return true; }
   if (!guestReady()) return false;
   const r = await runInGuest(guest, guestPause);
@@ -660,7 +617,6 @@ async function playerPause() {
 }
 async function playerSeek(sec) {
   const s = Number(sec) || 0;
-  if (useDirect()) { safeSend('direct-command', { type: 'seek', sec: s }); return true; }
   if (useMpv()) { mpvSend(['seek', s, 'absolute']); return true; }
   if (!guestReady()) return false;
   return runInGuest(guest, guestSeek, s);
@@ -669,42 +625,21 @@ async function playerSetVolume01(vol) {
   const v = Math.max(0, Math.min(1, Number(vol) || 0));
   saveSettings({ volume: v });
   lastVolumeApplyAt = Date.now();
-  if (useDirect()) { safeSend('direct-command', { type: 'volume', volume: v }); return true; }
   if (useMpv()) { clearMpvFade(); mpvSend(['set_property', 'volume', Math.round(v * 100)]); return true; }
   if (!guestReady()) return false;
   return runInGuest(guest, guestSetVolume, v);
 }
 async function playerMuteToggle() {
-  if (useDirect()) { safeSend('direct-command', { type: 'mute' }); return true; }
   if (useMpv()) { mpvSend(['cycle', 'mute']); return true; }
   if (!guestReady()) return false;
   return runInGuest(guest, guestMute);
 }
 async function playerShuffleToggle() {
-  if (useDirect()) {
-    directShuffle = !directShuffle;
-    if (lastState) {
-      lastState = { ...lastState, shuffleActive: directShuffle };
-      safeSend('player-state', lastState);
-    }
-    return directShuffle;
-  }
   if (useMpv()) { mpvShuffle = !mpvShuffle; return mpvShuffle; }
   if (!guestReady()) return false;
   return runInGuest(guest, guestClick, 'shuffle');
 }
 async function playerRepeatClick() {
-  if (useDirect()) {
-    directRepeat = directRepeat === 'off' ? 'all' : directRepeat === 'all' ? 'one' : 'off';
-    if (lastState) {
-      lastState = {
-        ...lastState,
-        repeatLabel: directRepeat === 'off' ? 'Repeat off' : directRepeat === 'one' ? 'Repeat one' : 'Repeat all'
-      };
-      safeSend('player-state', lastState);
-    }
-    return directRepeat;
-  }
   if (useMpv()) {
     mpvRepeat = mpvRepeat === 'off' ? 'all' : mpvRepeat === 'all' ? 'one' : 'off';
     return mpvRepeat;
@@ -719,11 +654,6 @@ async function applyPlaybackRate() {
   const st = loadSettings();
   const tempo = Number(st.playbackRate) || 1;
   const semis = Math.round(Number(st.pitchSemitones) || 0);
-  if (useDirect()) {
-    safeSend('direct-command', { type: 'rate', rate: tempo });
-    safeSend('direct-command', { type: 'settings', settings: st });
-    return true;
-  }
   if (useMpv()) {
     mpvSend(['set_property', 'speed', tempo]);
     applyMpvAudioSettings(st);
@@ -739,10 +669,6 @@ async function applyPlaybackRate() {
 }
 async function playerSetABLoop(range) {
   const valid = range && isFinite(range.a) && isFinite(range.b) && Number(range.b) > Number(range.a);
-  if (useDirect()) {
-    safeSend('direct-command', { type: 'ab-loop', range: valid ? { a: Number(range.a), b: Number(range.b) } : null });
-    return true;
-  }
   if (useMpv()) {
     if (valid) {
       mpvSend(['set_property', 'ab-loop-a', Number(range.a)]);
@@ -757,17 +683,12 @@ async function playerSetABLoop(range) {
   return runInGuest(guest, guestSetABLoop, valid ? { a: Number(range.a), b: Number(range.b) } : null);
 }
 async function playerLikeToggle() {
-  const engineMeta = useMpv() ? mpvMeta : (useDirect() ? directMeta : null);
-  if (engineMeta) {
+  if (useMpv()) {
     try {
       const auth = await getAuthedInnertube();
-      if (!auth) return false;
-      if (engineMeta.liked) { await auth.interact.removeRating(engineMeta.id); engineMeta.liked = false; }
-      else { await auth.interact.like(engineMeta.id); engineMeta.liked = true; }
-      if (lastState && lastState.videoId === engineMeta.id) {
-        lastState = { ...lastState, liked: !!engineMeta.liked };
-        safeSend('player-state', lastState);
-      }
+      if (!auth || !mpvMeta) return false;
+      if (mpvMeta.liked) { await auth.interact.removeRating(mpvMeta.id); mpvMeta.liked = false; }
+      else { await auth.interact.like(mpvMeta.id); mpvMeta.liked = true; }
       return true;
     } catch { return false; }
   }
@@ -796,31 +717,14 @@ ipcMain.handle('mode:get', () => mode);
 async function requestPlayVideo(id, playlistId, meta, opts) {
   lastPlayMeta = { id, playlistId: playlistId || (meta && meta.playlistId) || '', meta: meta || null };
   if (sleepTimer && sleepTimer.mode === 'trackEnd') sleepPrevVideoId = id;
-  const eng = loadSettings().playbackEngine;
-  const item = {
-    kind: (meta && meta.kind) || 'song', id,
-    title: (meta && meta.title) || '', subtitle: (meta && meta.subtitle) || '',
-    thumbnail: (meta && meta.thumbnail) || '', playlistId: playlistId || '',
-    artistId: (meta && meta.artistId) || '', albumId: (meta && meta.albumId) || ''
-  };
-  if (eng === 'direct') {
-    await runInGuest(guest, guestPause).catch(() => null);
-    if (mpvProc) { clearMpvFade(); mpvSend(['set_property', 'pause', true]); mpvMeta = null; }
-    try {
-      const ok = await playDirectItem(item, opts || {});
-      if (ok) return true;
-    } catch (err) {
-      console.log('[lunar] direct playback failed, falling back to guest:', err.message);
-    }
-  } else {
-    if (directMeta) {
-      directMeta = null;
-      directState = null;
-      safeSend('direct-command', { type: 'stop' });
-    }
-  }
-  if (eng === 'mpv') {
-    await runInGuest(guest, guestPause).catch(() => null);
+  if (loadSettings().playbackEngine === 'mpv') {
+    if (guestLoaded()) await runInGuest(guest, guestPause).catch(() => null);
+    const item = {
+      kind: (meta && meta.kind) || 'song', id,
+      title: (meta && meta.title) || '', subtitle: (meta && meta.subtitle) || '',
+      thumbnail: (meta && meta.thumbnail) || '', playlistId: playlistId || '',
+      artistId: (meta && meta.artistId) || '', albumId: (meta && meta.albumId) || ''
+    };
     const ok = await ensureMpv(item.kind === 'video');
     if (ok) {
       playMpvItem(item, !!(opts && opts.fromPrev));
@@ -829,7 +733,6 @@ async function requestPlayVideo(id, playlistId, meta, opts) {
     console.log('[lunar] mpv unavailable, falling back to guest playback');
   }
   if (mpvProc) {
-    clearMpvFade();
     mpvSend(['set_property', 'pause', true]);
     mpvMeta = null;
   }
@@ -972,133 +875,6 @@ async function handleMpvEnded() {
 }
 let mpvStartPromise = null;
 let radioSeq = 0;
-const streamResolver = createStreamResolver({
-  getInnertube: () => getInnertube(),
-  ytDlpPath: () => ytDlpPath()
-});
-
-let directMeta = null;
-let directState = null;
-let directRepeat = 'off';
-let directShuffle = false;
-let directRetriedId = '';
-function useDirect() {
-  return loadSettings().playbackEngine === 'direct' && !!directMeta;
-}
-function prefetchNextDirect() {
-  if (loadSettings().playbackEngine !== 'direct') return;
-  const qIdx = queue.getIndex();
-  const qList = queue.getList();
-  const seededNext = qIdx >= 0 ? qList[qIdx + 1] : null;
-  if (seededNext && seededNext.id) {
-    streamResolver.prefetch(seededNext.id);
-    return;
-  }
-  if (radioIndex >= 0 && radioIndex + 1 < radioQueue.length) {
-    const radioNext = radioQueue[radioIndex + 1];
-    if (radioNext && radioNext.id) streamResolver.prefetch(radioNext.id);
-  }
-}
-async function playDirectItem(item, opts = {}) {
-  const fromPrev = !!opts.fromPrev;
-  const startPaused = !!opts.startPaused;
-  const seekSec = Number(opts.seekSec) || 0;
-  const forceYtDlp = !!opts.forceYtDlp;
-  if (!forceYtDlp && directMeta && !fromPrev && directMeta.id !== item.id) {
-    playedStack.push(directMeta);
-    if (playedStack.length > 50) playedStack.shift();
-  }
-  if (!forceYtDlp) directRetriedId = '';
-  directMeta = { ...item };
-  const resolved = await streamResolver.resolve(item.id, { skipCache: forceYtDlp, forceYtDlp });
-  if (!directMeta || directMeta.id !== item.id) return false;
-  const mergedMeta = {
-    ...item,
-    title: item.title || resolved.title || '',
-    subtitle: item.subtitle || resolved.artist || '',
-    durationSec: resolved.duration || 0
-  };
-  directMeta = mergedMeta;
-  const st = loadSettings();
-  const repeatLabel = directRepeat === 'off' ? 'Repeat off' : directRepeat === 'one' ? 'Repeat one' : 'Repeat all';
-  directState = {
-    videoId: item.id,
-    title: mergedMeta.title,
-    artist: String(mergedMeta.subtitle || '').split(' • ')[0] || '',
-    album: String(mergedMeta.subtitle || '').split(' • ')[1] || '',
-    artwork: mergedMeta.thumbnail || '',
-    artistId: mergedMeta.artistId || '',
-    albumId: mergedMeta.albumId || '',
-    liked: !!mergedMeta.liked,
-    paused: startPaused,
-    currentTime: seekSec,
-    duration: resolved.duration || 0,
-    volume: st.volume != null ? st.volume : 0.8,
-    muted: false,
-    playbackRate: Number(st.playbackRate) || 1,
-    shuffleActive: directShuffle,
-    repeatLabel,
-    isAd: false
-  };
-  lastState = directState;
-  safeSend('direct-command', {
-    type: 'load',
-    videoId: item.id,
-    url: resolved.url,
-    loudnessDb: resolved.loudnessDb,
-    meta: mergedMeta,
-    settings: st,
-    startPaused,
-    seekSec
-  });
-  prefetchNextDirect();
-  loadRadioQueue(item.id).then(() => prefetchNextDirect()).catch(() => {});
-  return true;
-}
-async function advanceEngineQueue(dir, { shuffle, repeat, restartFn, playFn }) {
-  if (dir > 0) {
-    const seededNext = queue.advanceItem();
-    if (seededNext) {
-      await playFn(seededNext, false);
-      return { custom: true, item: seededNext };
-    }
-    if (shuffle && radioQueue.length > 1) {
-      let nextIdx = Math.floor(Math.random() * radioQueue.length);
-      if (nextIdx === radioIndex) nextIdx = (nextIdx + 1) % radioQueue.length;
-      radioIndex = nextIdx;
-      const pick = radioQueue[radioIndex];
-      await playFn(pick, false);
-      return { custom: false, item: pick };
-    }
-    if (radioIndex >= 0 && radioIndex + 1 < radioQueue.length) {
-      radioIndex++;
-      await playFn(radioQueue[radioIndex], false);
-      return { custom: false, item: radioQueue[radioIndex] };
-    }
-    if (repeat === 'all' && radioQueue.length) {
-      radioIndex = 0;
-      await playFn(radioQueue[0], false);
-      return { custom: false, item: radioQueue[0] };
-    }
-    return null;
-  }
-  const prev = playedStack.pop();
-  if (prev) {
-    await playFn(prev, true);
-    return { custom: false, item: prev };
-  }
-  restartFn();
-  return null;
-}
-async function directAdvance(dir) {
-  return advanceEngineQueue(dir, {
-    shuffle: directShuffle,
-    repeat: directRepeat,
-    restartFn: () => safeSend('direct-command', { type: 'seek', sec: 0 }),
-    playFn: (it, fromPrev) => playDirectItem(it, { fromPrev }).catch(() => false)
-  });
-}
-
 function mpvEvent(msg) {
   if (msg.event === 'property-change') {
     if (msg.name === 'time-pos') mpvState.currentTime = msg.data || 0;
@@ -1249,15 +1025,45 @@ function playMpvItem(item, fromPrev) {
   loadRadioQueue(item.id);
 }
 async function mpvAdvance(dir) {
-  return advanceEngineQueue(dir, {
-    shuffle: mpvShuffle,
-    repeat: mpvRepeat,
-    restartFn: () => mpvSend(['seek', 0, 'absolute']),
-    playFn: async (it, fromPrev) => {
-      const ok = await ensureMpv(it.kind === 'video');
-      if (ok) playMpvItem(it, fromPrev);
+  if (dir > 0) {
+    const seededNext = queue.advanceItem();
+    if (seededNext) {
+      const n = seededNext;
+      const ok = await ensureMpv(n.kind === 'video');
+      if (ok) playMpvItem(n);
+      return { custom: true, item: n };
     }
-  });
+    if (mpvShuffle && radioQueue.length > 1) {
+      let nextIdx = Math.floor(Math.random() * radioQueue.length);
+      if (nextIdx === radioIndex) nextIdx = (nextIdx + 1) % radioQueue.length;
+      radioIndex = nextIdx;
+      const pick = radioQueue[radioIndex];
+      const ok = await ensureMpv(pick.kind === 'video');
+      if (ok) playMpvItem(pick);
+      return { custom: false, item: pick };
+    }
+    if (radioIndex >= 0 && radioIndex + 1 < radioQueue.length) {
+      radioIndex++;
+      const ok = await ensureMpv(radioQueue[radioIndex].kind === 'video');
+      if (ok) playMpvItem(radioQueue[radioIndex]);
+      return { custom: false, item: radioQueue[radioIndex] };
+    }
+    if (mpvRepeat === 'all' && radioQueue.length) {
+      radioIndex = 0;
+      const ok = await ensureMpv(radioQueue[0].kind === 'video');
+      if (ok) playMpvItem(radioQueue[0]);
+      return { custom: false, item: radioQueue[0] };
+    }
+    return null;
+  }
+  const prev = playedStack.pop();
+  if (prev) {
+    const ok = await ensureMpv(prev.kind === 'video');
+    if (ok) playMpvItem(prev, true);
+    return { custom: false, item: prev };
+  }
+  mpvSend(['seek', 0, 'absolute']);
+  return null;
 }
 
 /* Playback history lives only in the signed-in YouTube Music account.
@@ -1306,18 +1112,6 @@ async function restorePlaybackState() {
     queue.set({ items: ps.queueList, index: ps.queueIndex });
   }
   const list = ps.playlistId && /^[A-Za-z0-9_-]+$/.test(String(ps.playlistId)) ? `&list=${ps.playlistId}` : '';
-  if (st.playbackEngine === 'direct') {
-    directShuffle = !!ps.shuffle;
-    directRepeat = ps.repeatMode === 'ALL' ? 'all' : ps.repeatMode === 'ONE' ? 'one' : 'off';
-    const item = ps.meta
-      ? { ...ps.meta, id: ps.videoId, playlistId: ps.playlistId || '' }
-      : { kind: 'song', id: ps.videoId, title: '', subtitle: '', thumbnail: '', playlistId: ps.playlistId || '' };
-    await playDirectItem(item, { startPaused: true, seekSec: ps.positionSec || 0 }).catch((err) => {
-      console.log('[lunar] direct restore failed:', err.message);
-    });
-    console.log('[lunar] playback state restored (direct, paused):', ps.videoId);
-    return;
-  }
   if (st.playbackEngine === 'mpv') {
     await requestPlayVideo(ps.videoId, ps.playlistId || '', ps.meta || null);
     // Restore always starts paused; pause right away to avoid an
@@ -1968,26 +1762,15 @@ ipcMain.handle('set-settings', async (_e, patch) => {
     if (patch.visualizer === true && guestReady()) await runInGuest(guest, guestInstallVisualizer);
     syncGuestVisualizerActive();
   }
-  if (patch && patch.playbackEngine === 'direct') {
-    if (guestReady()) runInGuest(guest, guestPause).catch(() => {});
-    clearMpvFade();
-    if (mpvClient) mpvSend(['set_property', 'pause', true]);
-  } else if (patch && patch.playbackEngine === 'mpv') {
-    if (guestReady()) runInGuest(guest, guestPause).catch(() => {});
-    if (directMeta) { directMeta = null; directState = null; }
-    safeSend('direct-command', { type: 'stop' });
+  if (patch && patch.playbackEngine === 'mpv') {
+    if (guestLoaded()) runInGuest(guest, guestPause).catch(() => {});
   } else if (patch && patch.playbackEngine === 'guest') {
-    if (directMeta) { directMeta = null; directState = null; }
-    safeSend('direct-command', { type: 'stop' });
     clearMpvFade();
     if (mpvClient) mpvSend(['set_property', 'pause', true]);
     if (guest && !guest.webContents.isDestroyed()) {
       const u = guest.webContents.getURL();
       if (!u || u === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
     }
-  }
-  if (next.playbackEngine === 'direct') {
-    safeSend('direct-command', { type: 'settings', settings: next });
   }
   if (next.playbackEngine === 'mpv' && mpvClient) {
     if (patch && (patch.eqEnabled !== undefined || patch.eqGains !== undefined || patch.preampDb !== undefined
@@ -1996,7 +1779,7 @@ ipcMain.handle('set-settings', async (_e, patch) => {
       applyMpvAudioSettings(next);
     }
   }
-  if (guestReady()) {
+  if (guestLoaded()) {
     if (Number(next.pitchSemitones)) await ensureGuestPitchShifter(guest);
     await runInGuest(guest, guestApplyAudio, next);
     if (patch && patch.recordYtmHistory !== undefined) {
@@ -2024,8 +1807,7 @@ ipcMain.handle('list-audio-outputs', async () => {
   } catch { return fallback; }
 });
 async function fetchGuestQueueItems(videoId) {
-  const eng = loadSettings().playbackEngine;
-  if (eng === 'mpv' || eng === 'direct' || !guestReady()) return null;
+  if (loadSettings().playbackEngine === 'mpv' || !guestReady()) return null;
   try {
     // Read the guest queue from item element data — never click the guest
     // queue button: in this embedded context that click pauses playback
@@ -2071,7 +1853,6 @@ function shouldSampleVisualizer(st = loadSettings()) {
     && st.lowPowerMode !== true
     && st.reduceMotion !== true
     && st.playbackEngine !== 'mpv'
-    && st.playbackEngine !== 'direct'
     && !winMinimized
     && winVisible
     && guestReady();
@@ -2089,7 +1870,6 @@ function syncGuestVisualizerActive() {
     && st.lowPowerMode !== true
     && st.reduceMotion !== true
     && st.playbackEngine !== 'mpv'
-    && st.playbackEngine !== 'direct'
     && vizActive
     && !winMinimized
     && winVisible;
@@ -2098,54 +1878,6 @@ function syncGuestVisualizerActive() {
   runInGuest(guest, guestSetVisualizer, want).catch(() => {});
   if (want) kickVizSampleLoop();
 }
-ipcMain.on('direct:state', (_e, s) => {
-  if (!s || !directMeta || s.videoId !== directMeta.id) return;
-  const repeatLabel = directRepeat === 'off' ? 'Repeat off' : directRepeat === 'one' ? 'Repeat one' : 'Repeat all';
-  const merged = {
-    ...s,
-    title: s.title || directMeta.title || '',
-    artist: s.artist || String(directMeta.subtitle || '').split(' • ')[0] || '',
-    artwork: s.artwork || directMeta.thumbnail || '',
-    artistId: directMeta.artistId || s.artistId || '',
-    albumId: directMeta.albumId || s.albumId || '',
-    liked: !!directMeta.liked,
-    shuffleActive: directShuffle,
-    repeatLabel
-  };
-  directState = merged;
-  lastState = merged;
-  registerYtmHistory(merged);
-  maybeNotify(merged);
-  maybeUpdateDiscord();
-  checkSleepTimer();
-  savePlaybackStateNow();
-});
-ipcMain.handle('direct:ended', async (_e, videoId) => {
-  if (!directMeta || (videoId && videoId !== directMeta.id)) return false;
-  if (directRepeat === 'one') {
-    safeSend('direct-command', { type: 'seek', sec: 0 });
-    safeSend('direct-command', { type: 'play' });
-    return true;
-  }
-  await directAdvance(1);
-  return true;
-});
-ipcMain.handle('direct:error', async (_e, videoId, reason) => {
-  const id = String(videoId || '');
-  if (!directMeta || id !== directMeta.id) return false;
-  console.log('[lunar] direct playback error on', id, ':', reason);
-  streamResolver.invalidate(id);
-  if (directRetriedId !== id) {
-    directRetriedId = id;
-    try {
-      await playDirectItem(directMeta, { forceYtDlp: true });
-      return true;
-    } catch (err) {
-      console.log('[lunar] direct yt-dlp retry failed:', err.message);
-    }
-  }
-  return false;
-});
 ipcMain.handle('viz-active', (_e, on) => {
   vizActive = !!on;
   syncGuestVisualizerActive();
@@ -2193,11 +1925,8 @@ function expireSleepTimer() {
   clearSleepFade();
   broadcastSleepTimer();
   const vol = loadSettings().volume != null ? loadSettings().volume : 0.8;
-  const fadeSecs = mode === 'trackEnd' ? 1.2 : 4;
-  if (useDirect()) {
-    safeSend('direct-command', { type: 'fade-out', seconds: fadeSecs });
-  } else if (guestReady() && !useMpv()) {
-    runInGuest(guest, guestFadeOut, fadeSecs).catch(() => {});
+  if (guestReady() && !useMpv()) {
+    runInGuest(guest, guestFadeOut, mode === 'trackEnd' ? 1.2 : 4).catch(() => {});
   }
   sleepFadeTimer = setTimeout(async () => {
     sleepFadeTimer = null;

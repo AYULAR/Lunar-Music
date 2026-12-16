@@ -246,22 +246,18 @@ export function renderSettingsPage(deps) {
   const engineRow = row(general, '再生エンジン');
   const engineSel = document.createElement('select');
   engineSel.className = 'settings-select';
-  for (const [val, label] of [
-    ['direct', 'ダイレクトエンジン（超軽量・最速・推奨）'],
-    ['guest', 'ゲストエンジン（公式ページで再生・MV対応）'],
-    ['mpv', 'mpvエンジン（外部mpvで再生）']
-  ]) {
+  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・推奨）'], ['mpv', 'mpvエンジン（軽量・外部mpvで直接再生）']]) {
     const o = document.createElement('option');
     o.value = val;
     o.textContent = label;
     engineSel.appendChild(o);
   }
-  engineSel.value = ['guest', 'mpv', 'direct'].includes(st.playbackEngine) ? st.playbackEngine : 'guest';
+  engineSel.value = st.playbackEngine === 'mpv' ? 'mpv' : 'guest';
   engineSel.addEventListener('change', () => { st.playbackEngine = engineSel.value; saveSettingsPatch({ playbackEngine: engineSel.value }); });
   engineRow.appendChild(engineSel);
   const engineNote = document.createElement('p');
   engineNote.className = 'modal-status';
-  engineNote.textContent = 'ダイレクト（推奨）：裏の公式ページや外部アプリを使わず本体だけで再生し、最も軽量で曲切り替えも高速です。EQ・音量均一化・無音スキップ・音程（フォルマント維持）・ビジュアライザーもそのまま使えます。ゲストはMV映像表示が必要なときに選択してください。';
+  engineNote.textContent = 'ゲストエンジン（推奨）：公式ページで再生するため Windows/Linux/macOS のすべてで安定し、イコライザー・音程変更・ビジュアライザー・MV表示が使えます（裏UIのアニメーション抑制済み）。mpvエンジン：起動時に裏の公式ページを読み込まず軽量で、EQ・音量均一化・無音スキップ・音程（フォルマント維持）・フェードインに対応します（ビジュアライザー非対応）。';
   general.appendChild(engineNote);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });

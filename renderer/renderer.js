@@ -11,7 +11,6 @@ import {
 } from './modules/ambient.js';
 import { createModalController } from './modules/modal.js';
 import { createVisualizer } from './modules/visualizer.js';
-import { createDirectPlayer } from './modules/direct-player.js';
 import { renderSettingsPage as renderSettingsPageView } from './modules/settings-page.js';
 
 const $ = (id) => document.getElementById(id);
@@ -97,11 +96,7 @@ function mergeSettings(next) {
 }
 function saveSettingsPatch(patch) {
   Object.assign(pendingSettingsPatch, patch || {});
-  if (patch) mergeSettings(patch);
   if (patch && patch.theme) applyTheme(patch.theme);
-  if (typeof directPlayer !== 'undefined' && currentSettings && currentSettings.playbackEngine === 'direct') {
-    directPlayer.applySettings(currentSettings);
-  }
   clearTimeout(settingsSaveTimer);
   settingsSaveTimer = setTimeout(async () => {
     const mergedPatch = pendingSettingsPatch;
@@ -169,30 +164,12 @@ const viz = createVisualizer({
 const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
 
-const directPlayer = createDirectPlayer({
-  onState: (s) => {
-    handlePlayerState(s);
-    window.lunar.sendDirectState(s);
-  },
-  onEnded: (id) => window.lunar.sendDirectEnded(id),
-  onError: (id, msg) => window.lunar.sendDirectError(id, msg),
-  onVizLevels: (lv) => viz.setLevels(lv),
-  isVizWanted: () => document.body.classList.contains('expanded')
-    && !document.hidden
-    && !lowPowerSetting
-    && !reduceMotionSetting
-    && (currentSettings ? currentSettings.visualizer !== false : true)
-});
-window.lunar.onDirectCommand((cmd) => directPlayer.handleCommand(cmd));
-document.addEventListener('visibilitychange', () => directPlayer.syncVizLoop());
-
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;
 function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
   document.body.classList.toggle('reduced-motion', reduceMotionSetting);
   viz.setReduceMotion(reduceMotionSetting);
-  directPlayer.syncVizLoop();
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
 }
 let lowPowerSetting = false;
@@ -200,7 +177,6 @@ function applyLowPowerMode(on) {
   lowPowerSetting = !!on;
   document.body.classList.toggle('low-power', lowPowerSetting);
   viz.setLowPower(lowPowerSetting);
-  directPlayer.syncVizLoop();
   if (lowPowerSetting && typeof hideSplash === 'function') hideSplash();
 }
 function applyUnofficialNote(on) {
@@ -378,14 +354,12 @@ function openExpanded() {
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
   syncVizState();
-  directPlayer.syncVizLoop();
   window.lunar.setVizActive(true).catch(() => {});
   if (currentTrackKind === 'video') setTimeout(() => setVideoMode(true), 60);
 }
 function closeExpanded() {
   if (!document.body.classList.contains('expanded') || document.body.classList.contains('closing')) return;
   document.body.classList.add('closing');
-  directPlayer.syncVizLoop();
   window.lunar.setVizActive(false).catch(() => {});
   const dur = reduceMotionSetting ? 0 : 190;
   expandedCloseTimer = setTimeout(() => {
@@ -1530,20 +1504,7 @@ function renderSettingsPage() {
     applyManualAccent,
     applyAccentFromArtwork,
     openShortcutsModal,
-    listAudioOutputs: async () => {
-      if (currentSettings && currentSettings.playbackEngine === 'direct'
-          && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-        try {
-          const devs = await navigator.mediaDevices.enumerateDevices();
-          return [
-            { deviceId: '', label: 'デフォルト' },
-            ...devs.filter((d) => d.kind === 'audiooutput' && d.deviceId)
-              .map((d) => ({ deviceId: d.deviceId, label: d.label || 'オーディオ出力' }))
-          ];
-        } catch { /* fall back */ }
-      }
-      return window.lunar.listAudioOutputs();
-    },
+    listAudioOutputs: () => window.lunar.listAudioOutputs(),
     setSpeed: (v) => window.lunar.setSpeed(v),
     pickDownloadDir: () => window.lunar.pickDownloadDir()
   });
@@ -2661,7 +2622,7 @@ function showToast(s) {
   toastTimer = setTimeout(() => { els.trackToast.hidden = true; }, 4500);
 }
 
-function handlePlayerState(s) {
+window.lunar.onState((s) => {
   if (!s) return;
   if (pendingOptimisticId && Date.now() - pendingOptimisticAt > 8000) {
     pendingOptimisticId = '';
@@ -2800,8 +2761,7 @@ function handlePlayerState(s) {
   if (panelType === 'lyrics') updateLyricsActive(false);
   if (document.activeElement !== els.volume) els.volume.value = String(Math.round((s.volume ?? 0.8) * 100));
   if (document.activeElement !== els.barVolume) els.barVolume.value = String(Math.round((s.volume ?? 0.8) * 100));
-}
-window.lunar.onState(handlePlayerState);
+});
 // Smooth progress between state polls (main polls every 500ms while playing):
 // interpolate from the last received position instead of stepping.
 function estimatedPositionSec() {
@@ -2836,7 +2796,6 @@ function applyAllSettings(st) {
   applyKeyBindings(st.keyBindings);
   applyPitchSettings(st);
   applyMoonPhase(st.showMoonPhase === true);
-  if (st.playbackEngine === 'direct') directPlayer.applySettings(st);
   sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true;
   applySidebarCollapse();
 }
