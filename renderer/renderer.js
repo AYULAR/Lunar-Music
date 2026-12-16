@@ -1523,12 +1523,12 @@ function openPitchModal() {
   slider.type = 'range';
   slider.min = '-12';
   slider.max = '12';
-  slider.step = '0.5';
+  slider.step = '1';
   slider.value = String(pitchSemitones);
   slider.className = 'pitch-slider';
   slider.setAttribute('aria-label', '音程（半音）');
   slider.addEventListener('input', () => {
-    pitchSemitones = Math.round(parseFloat(slider.value) * 2) / 2;
+    pitchSemitones = Math.round(parseFloat(slider.value));
     renderReadout();
     refreshPitchBtn();
   });
@@ -1556,15 +1556,9 @@ function openPitchModal() {
   els.modalBody.appendChild(presets);
   const note = document.createElement('p');
   note.className = 'modal-status';
-  note.textContent = 'ゲスト再生エンジンでは音程に合わせて速度も変化します。mpvエンジンでは速度を変えずに音程だけ変わります。';
+  note.textContent = 'ゲスト再生エンジンでは音程に合わせて速度も変わります（例: +2半音で約1.12倍速）。速度を変えずに音程だけ変えたい場合はmpv再生エンジンをご利用ください。';
   els.modalBody.appendChild(note);
   const actions = actionRow(els.modalBody);
-  modalButton(actions, '原曲に戻す', '', () => {
-    slider.value = '0';
-    setPitchSemitones(0);
-    renderReadout();
-    status.textContent = '原曲に戻しました';
-  });
   modalButton(actions, '閉じる', 'primary', () => closeModal());
 }
 els.pageManageBtn.addEventListener('click', () => openPlaylistManageModal());
@@ -3205,7 +3199,7 @@ window.lunar.onState((s) => {
   // toggle), its state packets carry no videoId; ignoring them keeps
   // the player's title/artwork/play state frozen instead of blanking.
   if (!s.videoId && prevVideoIdForState) return;
-  els.speedBtn.textContent = fmtSpeed(pitchSemitones !== 0 && currentSettings && currentSettings.playbackRate ? currentSettings.playbackRate : s.playbackRate);
+  els.speedBtn.textContent = fmtSpeed(s.playbackRate);
   currentArtistId = s.artistId || '';
   currentAlbumId = s.albumId || '';
   els.artist.classList.toggle('clickable', !!currentArtistId);
@@ -3420,14 +3414,15 @@ els.trackToast.addEventListener('click', () => {
   els.trackToast.hidden = true;
   if (currentView !== 'player') goPlayer();
 });
-let speedIdx = 0;
 const SPEEDS = [1, 1.25, 1.5, 2, 0.5];
 els.speedBtn.addEventListener('click', () => {
-  speedIdx = (speedIdx + 1) % SPEEDS.length;
-  window.lunar.setSpeed(SPEEDS[speedIdx]);
-  els.speedBtn.textContent = fmtSpeed(SPEEDS[speedIdx]);
-  if (currentSettings) currentSettings.playbackRate = SPEEDS[speedIdx];
-  window.lunar.setSettings({ playbackRate: SPEEDS[speedIdx] }).then((st) => { currentSettings = st; }).catch(() => {});
+  const cur = (currentSettings && currentSettings.playbackRate) || 1;
+  const curIdx = SPEEDS.findIndex((v) => Math.abs(v - cur) < 0.001);
+  const next = SPEEDS[(curIdx + 1) % SPEEDS.length];
+  window.lunar.setSpeed(next);
+  els.speedBtn.textContent = fmtSpeed(next);
+  if (currentSettings) currentSettings.playbackRate = next;
+  window.lunar.setSettings({ playbackRate: next }).then((st) => { currentSettings = st; }).catch(() => {});
 });
 els.winMin.addEventListener('click', () => window.lunar.minimize());
 els.winMax.addEventListener('click', () => window.lunar.toggleMaximize());
@@ -3698,8 +3693,8 @@ els.sidePanelBody.addEventListener('wheel', () => { lyricsManualAt = Date.now();
 
 let pitchSemitones = 0;
 function fmtSemis(v) {
-  const x = Math.round((Number(v) || 0) * 2) / 2;
-  return `${x > 0 ? '+' : ''}${Number.isInteger(x) ? x : x.toFixed(1)}`;
+  const x = Math.round(Number(v) || 0);
+  return `${x > 0 ? '+' : ''}${x}`;
 }
 function refreshPitchBtn() {
   const b = els.pitchBtn;
@@ -3713,11 +3708,11 @@ function refreshPitchBtn() {
   b.title = pitchSemitones !== 0 ? `音程（キー変更）: ${fmtSemis(pitchSemitones)}半音` : '音程（キー変更）';
 }
 function applyPitchSettings(st) {
-  pitchSemitones = st && isFinite(Number(st.pitchSemitones)) ? Number(st.pitchSemitones) : 0;
+  pitchSemitones = st && isFinite(Number(st.pitchSemitones)) ? Math.round(Number(st.pitchSemitones)) : 0;
   refreshPitchBtn();
 }
 function setPitchSemitones(v) {
-  const val = Math.max(-12, Math.min(12, Math.round((Number(v) || 0) * 2) / 2));
+  const val = Math.max(-12, Math.min(12, Math.round(Number(v) || 0)));
   pitchSemitones = val;
   if (currentSettings) currentSettings.pitchSemitones = val;
   window.lunar.setPitch(val).catch(() => {});

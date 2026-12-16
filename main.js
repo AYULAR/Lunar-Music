@@ -1109,7 +1109,7 @@ function playerRepeatClick() {
 function applyPlaybackRate() {
   const st = loadSettings();
   const tempo = Number(st.playbackRate) || 1;
-  const semis = Number(st.pitchSemitones) || 0;
+  const semis = Math.round(Number(st.pitchSemitones) || 0);
   if (useMpv()) {
     mpvSend(['set_property', 'speed', tempo]);
     mpvSend(['set_property', 'pitch', Math.pow(2, semis / 12)]);
@@ -1155,7 +1155,7 @@ ipcMain.handle('player:speed', (_e, rate) => {
   return applyPlaybackRate();
 });
 ipcMain.handle('player:pitch', (_e, semis) => {
-  const v = Math.max(-12, Math.min(12, Math.round((Number(semis) || 0) * 2) / 2));
+  const v = Math.max(-12, Math.min(12, Math.round(Number(semis) || 0)));
   saveSettings({ pitchSemitones: v });
   return applyPlaybackRate();
 });
