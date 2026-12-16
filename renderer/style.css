@@ -142,7 +142,7 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .view-actions .glass-btn .icon { width: 18px; height: 18px; }
 .view-actions #queueBtn .icon, .view-actions #lyricsBtn .icon { width: 20px; height: 20px; }
 .view-actions #playerDownloadBtn .icon, .view-actions #sleepBtn .icon { width: 20px; height: 20px; }
-.view-actions #shareBtn .icon, .view-actions #abLoopBtn .icon, .view-actions #keySettingsBtn .icon { width: 20px; height: 20px; }
+.view-actions #shareBtn .icon, .view-actions #abLoopBtn .icon, .view-actions #pitchBtn .icon { width: 20px; height: 20px; }
 .view-actions #abLoopBtn .icon { fill: none; }
 
 /* ---------- player layout ---------- */
@@ -214,6 +214,7 @@ body.light .next-up {
 #sidebarPlaylists.collapsed #sidebarPlaylistItems { display: none; }
 #sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 #abLoopBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
+#pitchBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
 .art-frame {
@@ -871,6 +872,9 @@ body:not(.playing) .q-eq i { animation-play-state: paused; height: 5px; }
 .keybind-row .kb-label { flex: 1; font-size: 13.5px; }
 .keybind-row .kb-keys { display: flex; align-items: center; gap: 4px; min-width: 70px; justify-content: flex-end; }
 .keybind-row.capturing { background: rgba(var(--accent-rgb), .14); }
+.pitch-readout { font-size: 24px; font-weight: 700; text-align: center; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.pitch-slider { width: 100%; accent-color: var(--accent); margin: 10px 0 2px; }
+.pitch-presets { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: 10px 0 4px; }
 
 /* ---------- frameless window drag + caption buttons ---------- */
 #toolbar, #sidebar .brand { -webkit-app-region: drag; }

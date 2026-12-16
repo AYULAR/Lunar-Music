@@ -386,6 +386,13 @@ function guestSetABLoop(range) {
   if (!range && window.__lunarABTimer) { clearInterval(window.__lunarABTimer); window.__lunarABTimer = null; }
   return true;
 }
+function guestSetRate(opts) {
+  var v = document.querySelector('video');
+  if (!v) return true;
+  try { v.preservesPitch = !!(opts && opts.preservePitch); } catch (e) {}
+  try { v.playbackRate = opts && opts.rate ? opts.rate : 1; } catch (e) {}
+  return true;
+}
 function guestMute() {
   var v = document.querySelector('video');
   if (!v) return true;
@@ -1099,6 +1106,18 @@ function playerRepeatClick() {
     .then((r) => new Promise((res) => setTimeout(res, 250))
       .then(() => pushStateNow()).then(() => r));
 }
+function applyPlaybackRate() {
+  const st = loadSettings();
+  const tempo = Number(st.playbackRate) || 1;
+  const semis = Number(st.pitchSemitones) || 0;
+  if (useMpv()) {
+    mpvSend(['set_property', 'speed', tempo]);
+    mpvSend(['set_property', 'pitch', Math.pow(2, semis / 12)]);
+    return true;
+  }
+  if (!guestReady()) return false;
+  return runInGuest(guest, guestSetRate, { rate: tempo * Math.pow(2, semis / 12), preservePitch: semis === 0 });
+}
 function playerSetABLoop(range) {
   const valid = range && isFinite(range.a) && isFinite(range.b) && Number(range.b) > Number(range.a);
   if (useMpv()) {
@@ -1132,8 +1151,13 @@ ipcMain.handle('player:repeat', () => playerRepeatClick());
 ipcMain.handle('player:ab-loop', (_e, range) => playerSetABLoop(range));
 ipcMain.handle('player:like', () => playerLikeToggle());
 ipcMain.handle('player:speed', (_e, rate) => {
-  if (useMpv()) { mpvSend(['set_property', 'speed', Number(rate) || 1]); return true; }
-  return runInGuest(guest, guestSetSpeed, Number(rate) || 1);
+  saveSettings({ playbackRate: Number(rate) || 1 });
+  return applyPlaybackRate();
+});
+ipcMain.handle('player:pitch', (_e, semis) => {
+  const v = Math.max(-12, Math.min(12, Math.round((Number(semis) || 0) * 2) / 2));
+  saveSettings({ pitchSemitones: v });
+  return applyPlaybackRate();
 });
 ipcMain.handle('player:mute', () => playerMuteToggle());
 ipcMain.handle('player:seek', (_e, sec) => playerSeek(sec));
@@ -1286,7 +1310,7 @@ const SETTINGS_DEFAULTS = {
   toastEnabled: true, startView: 'home', playbackEngine: 'guest',
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
-  showRecentPlays: true, downloadDir: '', playbackRate: 1, mediaKeys: false, lyricsFontSize: 15,
+  showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
   discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0, vizColorMode: 'accent', vizCustomColor: '#c05f8e', vizStyle: 'bars', vizPreset: 'standard', showUnofficialNote: true, showAmbientClock: true, sidebarPlaylistsCollapsed: false
 };

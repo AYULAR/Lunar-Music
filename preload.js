@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('lunar', {
   shuffle: () => ipcRenderer.invoke('player:shuffle'),
   repeat: () => ipcRenderer.invoke('player:repeat'),
   setABLoop: (range) => ipcRenderer.invoke('player:ab-loop', range),
+  setPitch: (semis) => ipcRenderer.invoke('player:pitch', semis),
   like: () => ipcRenderer.invoke('player:like'),
   setSpeed: (r) => ipcRenderer.invoke('player:speed', r),
   mute: () => ipcRenderer.invoke('player:mute'),
