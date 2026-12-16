@@ -204,6 +204,9 @@ function applyUnofficialNote(on) {
 function applyAmbientClock(on) {
   document.body.classList.toggle('hide-clock', !on);
 }
+function applyMoonPhase(on) {
+  document.body.classList.toggle('hide-moon', !on);
+}
 function applyVizIntensity(v) {
   const n = Number(v);
   document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
@@ -2095,10 +2098,27 @@ function renderSettingsPage() {
     });
     speedRow.appendChild(b);
   }
+  const engineRow = row(general, '再生エンジン');
+  const engineSel = document.createElement('select');
+  engineSel.className = 'settings-select';
+  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・既定）'], ['mpv', 'mpvエンジン（軽量・直接再生）']]) {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = label;
+    engineSel.appendChild(o);
+  }
+  engineSel.value = st.playbackEngine === 'mpv' ? 'mpv' : 'guest';
+  engineSel.addEventListener('change', () => { st.playbackEngine = engineSel.value; save({ playbackEngine: engineSel.value }); });
+  engineRow.appendChild(engineSel);
+  const engineNote = document.createElement('p');
+  engineNote.className = 'modal-status';
+  engineNote.textContent = 'ゲストは公式ページで再生します（ログイン・履歴の同期に有利）。mpvは音源を直接再生する軽量方式で、音程だけを変えられます。切り替えは次の曲から適用されます。';
+  general.appendChild(engineNote);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
   toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; save({ showUnofficialNote: v }); applyUnofficialNote(v); });
   toggle(general, '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; save({ showAmbientClock: v }); applyAmbientClock(v); });
+  toggle(general, '月齢表示（サイドバー）', st.showMoonPhase === true, (v) => { st.showMoonPhase = v; save({ showMoonPhase: v }); applyMoonPhase(v); });
   toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; save({ apiEnabled: v }); });
   const apiPortRow = row(general, 'APIポート');
   const apiPortSel = document.createElement('select');
@@ -3318,7 +3338,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); applyMoonPhase(st.showMoonPhase === true); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -3843,7 +3863,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); applyMoonPhase(st.showMoonPhase === true); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());
