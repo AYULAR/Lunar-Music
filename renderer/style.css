@@ -215,6 +215,7 @@ body.light .next-up {
 #sleepBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 #abLoopBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
 #pitchBtn.on { border-color: rgba(var(--accent-rgb), .6); color: rgb(var(--accent-rgb)); }
+body.light #abLoopBtn.on, body.light #sleepBtn.on, body.light #pitchBtn.on { border-color: rgba(109, 63, 212, .55); color: #6d3fd4; }
 body.playing .art-glow { animation: glowBreath 6s ease-in-out infinite alternate; }
 @keyframes glowBreath { from { opacity: .75; } to { opacity: 1; } }
 .art-frame {
@@ -334,6 +335,7 @@ body.playing .play-btn .icon-play { display: none; }
   color: #ffd66e; font-size: 12px;
 }
 .download-status { color: #a7e3b5; font-size: 13px; min-height: 18px; margin: 16px 0 0; }
+body.light .download-status { color: #1e7a3c; }
 .hint { color: var(--sub); font-size: 12.5px; line-height: 1.8; margin: 8px 0 0; max-width: 46ch; }
 
 /* ---------- right column views (player / search results) ---------- */
@@ -741,6 +743,8 @@ body:not(.has-art) #miniArt { visibility: hidden; }
 }
 body:not(.browsing) #sidePanel, body.expanded #sidePanel { bottom: 0; }
 @keyframes panelIn { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+#sidePanel.closing { animation: panelOut .26s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes panelOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(28px); } }
 .side-panel-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 16px 6px;

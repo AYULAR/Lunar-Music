@@ -600,13 +600,14 @@ function updateSeekFill(pct) {
     const aPct = Math.min(100, Math.max(0, (abLoop.a / duration) * 100));
     const bPct = abLoop.b != null ? Math.min(100, Math.max(0, (abLoop.b / duration) * 100)) : 100;
     const clampPct = Math.min(100, Math.max(0, pct));
+    const segColor = document.body.classList.contains('light') ? 'rgba(var(--accent-rgb),.65)' : 'rgba(var(--accent-rgb),.45)';
     const pts = [...new Set([0, 100, clampPct, aPct, bPct])].sort((x, y) => x - y);
     const stops = [];
     for (let i = 0; i < pts.length - 1; i++) {
       const from = pts[i], to = pts[i + 1];
       const mid = (from + to) / 2;
       const color = mid <= clampPct ? 'var(--accent)'
-        : (mid >= aPct && mid <= bPct ? 'rgba(var(--accent-rgb),.45)' : 'rgba(255,255,255,.16)');
+        : (mid >= aPct && mid <= bPct ? segColor : 'rgba(255,255,255,.16)');
       stops.push(`${color} ${from}% ${to}%`);
     }
     bg = `linear-gradient(90deg, ${stops.join(', ')})`;
@@ -1556,7 +1557,7 @@ function openPitchModal() {
   els.modalBody.appendChild(presets);
   const note = document.createElement('p');
   note.className = 'modal-status';
-  note.textContent = '音程は再生中の音声をこちらで加工して変えます（速度は変わりません）。音声処理のため、わずかに遅延や質感の変化が生じる場合があります。';
+  note.textContent = 'わずかに遅延や質感の変化が生じる場合があります。';
   els.modalBody.appendChild(note);
   const actions = actionRow(els.modalBody);
   modalButton(actions, '閉じる', 'primary', () => closeModal());
@@ -2710,14 +2711,24 @@ function syncPanelBtnStates() {
   els.lyricsBtn.classList.toggle('active', panelType === 'lyrics');
   els.barLyrics.classList.toggle('active', panelType === 'lyrics');
 }
+let sidePanelCloseTimer = null;
 function closeSidePanel() {
   panelType = '';
-  els.sidePanel.hidden = true;
   els.sidePanel.classList.remove('lyrics-mode');
   syncPanelBtnStates();
+  if (els.sidePanel.hidden) return;
+  els.sidePanel.classList.add('closing');
+  clearTimeout(sidePanelCloseTimer);
+  sidePanelCloseTimer = setTimeout(() => {
+    sidePanelCloseTimer = null;
+    els.sidePanel.hidden = true;
+    els.sidePanel.classList.remove('closing');
+  }, reduceMotionSetting ? 0 : 260);
 }
 function openSidePanelShell(type, title) {
   panelType = type;
+  if (sidePanelCloseTimer) { clearTimeout(sidePanelCloseTimer); sidePanelCloseTimer = null; }
+  els.sidePanel.classList.remove('closing');
   els.sidePanel.hidden = false;
   els.sidePanel.classList.toggle('lyrics-mode', type === 'lyrics');
   els.sidePanelTitle.textContent = title;
