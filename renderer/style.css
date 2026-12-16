@@ -167,7 +167,7 @@ button { font: inherit; color: var(--text); cursor: pointer; }
   transition: background 1s ease;
 }
 #vizCanvas {
-  position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
+  position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 1;
   pointer-events: none; opacity: 0; transition: opacity .6s ease;
 }
 body.expanded.viz-on #vizCanvas { opacity: calc(.34 * var(--viz-alpha, .8)); }

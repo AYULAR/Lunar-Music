@@ -159,6 +159,7 @@ const viz = createVisualizer({
   getExpanded: () => document.body.classList.contains('expanded'),
   getAccentRgb: () => document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250',
   getSidebarEl: () => document.getElementById('sidebar'),
+  getToolbarEl: () => document.getElementById('toolbar'),
   artGlowEl: document.querySelector('.art-glow')
 });
 const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;

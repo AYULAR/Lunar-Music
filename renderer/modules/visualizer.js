@@ -41,19 +41,20 @@ export function stepVizAutosens(current, overshoot, hasSignal, sensInit, framera
   };
 }
 
-export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl, artGlowEl }) {
+export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl, getToolbarEl, artGlowEl }) {
   const ctx = canvas ? canvas.getContext('2d') : null;
   let visualizerSetting = true;
   let reduceMotionSetting = false;
   let lowPowerSetting = false;
   let isPlaying = false;
   let isDecaying = false;
-  let cachedSidebarRight = 0;
+  let cachedLeft = 0;
+  let cachedTop = 0;
   let cachedGradKey = '';
   let cachedGrad = null;
+  let cachedBarGrad = null;
   let cachedFloorGrad = null;
   let cachedCrestGrad = null;
-  let cachedBarColors = [];
   let lastDrawAt = 0;
   let vizTarget = { bass: 0, level: 0 };
   let vizBarWidthRatio = 0.66;
@@ -110,38 +111,44 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     setVizVars(0, 0);
   }
 
-  function updateSidebarLeft() {
+  function updateLayout() {
+    if (!canvas || typeof window === 'undefined') return;
     const sideEl = getSidebarEl ? getSidebarEl() : null;
-    const next = sideEl ? sideEl.getBoundingClientRect().right : 0;
-    if (next !== cachedSidebarRight) {
-      cachedSidebarRight = next;
+    const toolbarEl = getToolbarEl ? getToolbarEl() : null;
+    const left = Math.max(0, Math.round(sideEl ? sideEl.getBoundingClientRect().right : 0));
+    const top = Math.max(0, Math.round(toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0));
+    const cssW = Math.max(1, Math.round(window.innerWidth - left));
+    const cssH = Math.max(1, Math.round(window.innerHeight - top));
+    if (canvas.style) {
+      canvas.style.left = `${left}px`;
+      canvas.style.top = `${top}px`;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+    }
+    const sizeChanged = canvas.width !== cssW || canvas.height !== cssH;
+    const offsetChanged = left !== cachedLeft || top !== cachedTop;
+    // Cap visualizer backing store at DPR 1: soft blurred glow bars need no supersampling.
+    vizCanvasW = cssW;
+    vizCanvasH = cssH;
+    cachedLeft = left;
+    cachedTop = top;
+    if (sizeChanged) {
+      canvas.width = cssW;
+      canvas.height = cssH;
+    }
+    if (sizeChanged || offsetChanged) {
       cachedGradKey = '';
     }
   }
 
-  function sizeVizCanvas() {
-    if (!canvas || typeof window === 'undefined') return;
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    vizCanvasW = Math.floor(window.innerWidth * dpr);
-    vizCanvasH = Math.floor(window.innerHeight * dpr);
-    if (canvas.width !== vizCanvasW || canvas.height !== vizCanvasH) {
-      canvas.width = vizCanvasW;
-      canvas.height = vizCanvasH;
-    }
-    cachedGradKey = '';
-  }
-
   if (typeof window !== 'undefined') {
-    window.addEventListener('resize', () => {
-      sizeVizCanvas();
-      updateSidebarLeft();
-    });
+    window.addEventListener('resize', updateLayout);
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => syncVizState());
   }
 
-  function buildPaletteCache(gradKey, bars, left, availW, maxH, isLight, isGaming, baseHue, baseSat, baseLight, partsRgb) {
+  function buildPaletteCache(gradKey, availW, maxH, isLight, isGaming, baseHue, baseSat, baseLight, partsRgb) {
     const gBot = isGaming
       ? hslToRgb(baseHue, 1, 0.5)
       : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.25, 0.48)), isLight ? Math.max(0.32, baseLight * 0.52) : baseLight * 0.55);
@@ -157,13 +164,24 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.78' : isLight ? '.58' : '.62'})`);
     grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.58' : isLight ? '.42' : '.46'})`);
 
+    const barGrad = ctx.createLinearGradient(0, vizCanvasH, Math.round(availW * 0.45), Math.max(0, vizCanvasH - maxH));
+    const bMid = isGaming
+      ? hslToRgb(baseHue + 45, 1, 0.56)
+      : hslToRgb(baseHue + 45, Math.min(1, Math.max(baseSat * 1.18, 0.46)), isLight ? Math.min(0.60, baseLight * 0.92) : Math.min(0.70, baseLight * 1.02));
+    const bTop = isGaming
+      ? hslToRgb(baseHue + 95, 1, 0.66)
+      : hslToRgb(baseHue + 95, Math.min(1, Math.max(baseSat * 1.12, 0.45)), isLight ? Math.min(0.72, baseLight + 0.12) : Math.min(0.82, baseLight + 0.20));
+    barGrad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : isLight ? '.82' : '.90'})`);
+    barGrad.addColorStop(0.55, `rgba(${bMid[0]}, ${bMid[1]}, ${bMid[2]}, ${isGaming ? '.80' : isLight ? '.62' : '.66'})`);
+    barGrad.addColorStop(1, `rgba(${bTop[0]}, ${bTop[1]}, ${bTop[2]}, ${isGaming ? '.62' : isLight ? '.46' : '.52'})`);
+
     const floorH = Math.round(vizCanvasH * 0.18);
     const floorGrad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - floorH);
     floorGrad.addColorStop(0, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, ${isLight ? '.26' : '.30'})`);
     floorGrad.addColorStop(0.55, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, ${isLight ? '.09' : '.11'})`);
     floorGrad.addColorStop(1, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, 0)`);
 
-    const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
+    const crestGrad = ctx.createLinearGradient(0, 0, availW, 0);
     const cA = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.45)), isLight ? Math.min(0.62, baseLight) : Math.min(0.78, baseLight * 1.08));
     const cB = hslToRgb(baseHue + 55, Math.min(1, Math.max(baseSat * 1.15, 0.45)), isLight ? 0.52 : 0.62);
     const cC = hslToRgb(baseHue + 110, Math.min(1, Math.max(baseSat * 1.1, 0.45)), isLight ? Math.min(0.68, baseLight + 0.1) : Math.min(0.84, baseLight + 0.18));
@@ -171,21 +189,10 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     crestGrad.addColorStop(0.55, `rgba(${cB[0]}, ${cB[1]}, ${cB[2]}, .84)`);
     crestGrad.addColorStop(1, `rgba(${cC[0]}, ${cC[1]}, ${cC[2]}, .78)`);
 
-    const barColors = new Array(bars);
-    for (let i = 0; i < bars; i++) {
-      const frac = i / Math.max(1, bars - 1);
-      const tint = isGaming
-        ? hslToRgb(baseHue + frac * 110, 1, 0.56)
-        : hslToRgb(baseHue + frac * 110, Math.min(1, Math.max(baseSat * 1.2, 0.52)), isLight ? 0.50 : 0.58);
-      barColors[i] = {
-        topCss: `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, ${isGaming ? '.42' : '.34'})`
-      };
-    }
-
     cachedGrad = grad;
+    cachedBarGrad = barGrad;
     cachedFloorGrad = floorGrad;
     cachedCrestGrad = crestGrad;
-    cachedBarColors = barColors;
     cachedGradKey = gradKey;
   }
 
@@ -261,9 +268,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
 
     const rgb = (getAccentRgb && getAccentRgb()) || '167, 139, 250';
     ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    const left = Math.round(cachedSidebarRight * dpr);
-    const availW = Math.max(0, vizCanvasW - left);
+    const availW = vizCanvasW;
     const maxH = vizCanvasH * vizBarMaxH;
     const idle = 1 - vizCurrent.level;
     const bars = vizBarCount;
@@ -279,7 +284,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
     const gradKey = `${vizCanvasH}:${vizCanvasW}:${Math.round(maxH)}:${vizColorMode}:${rgb}:${bars}:${isLight ? 1 : 0}:${isGaming ? Math.floor(now / 120) : ''}`;
     if (!cachedGrad || cachedGradKey !== gradKey) {
-      buildPaletteCache(gradKey, bars, left, availW, maxH, isLight, isGaming, baseHue, baseSat, baseLight, partsRgb);
+      buildPaletteCache(gradKey, availW, maxH, isLight, isGaming, baseHue, baseSat, baseLight, partsRgb);
     }
 
     // Subtle ambient floor glow that breathes with bass
@@ -288,13 +293,13 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       ctx.save();
       ctx.globalAlpha = Math.min(0.65, (isDecaying ? Math.min(1, maxSettled * 4) : 1) * (0.16 + vizCurrent.bass * 0.45));
       ctx.fillStyle = cachedFloorGrad;
-      ctx.fillRect(left, vizCanvasH - floorH, availW, floorH);
+      ctx.fillRect(0, vizCanvasH - floorH, availW, floorH);
       ctx.restore();
     }
 
     const showBreathe = isPlaying;
-    ctx.fillStyle = cachedGrad;
     if (vizStyle === 'wave') {
+      ctx.fillStyle = cachedGrad;
       const pts = [];
       const ptsBack = [];
       for (let i = 0; i < bars; i++) {
@@ -305,7 +310,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         const frac = pos - loI;
         const bandV = vizSpatial[loI] + (vizSpatial[hiI] - vizSpatial[loI]) * frac;
         const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
-        const x = left + (availW * i) / Math.max(1, bars - 1);
+        const x = (availW * i) / Math.max(1, bars - 1);
         pts.push({ x, y: vizCanvasH - Math.max(isDecaying ? 0 : 2, v * maxH) });
         const backI = Math.min(VIZ_BANDS - 1, loI + 2);
         const vBack = Math.min(vizCeiling, Math.max(0, vizSpatial[backI]) * 0.68 + breathe * 0.5 * idle);
@@ -344,7 +349,10 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       ctx.lineJoin = 'round';
       ctx.stroke();
     } else {
-      const radius = Math.min(bw / 2, 6 * dpr);
+      const radius = Math.min(bw / 2, 6);
+      ctx.fillStyle = cachedBarGrad;
+      ctx.beginPath();
+      let hasBars = false;
       for (let i = 0; i < bars; i++) {
         const breathe = showBreathe ? (0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42)) : 0;
         const pos = (i / Math.max(1, bars - 1)) * (VIZ_BANDS - 1);
@@ -354,22 +362,15 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         const bandV = vizSpatial[loI] + (vizSpatial[hiI] - vizSpatial[loI]) * frac;
         const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
         const h = isDecaying ? (v * maxH) : Math.max(2, v * maxH);
-        const x = left + i * slot + (slot - bw) / 2;
+        const x = i * slot + (slot - bw) / 2;
         if (h >= 0.5) {
           const y = vizCanvasH - h;
-          ctx.fillStyle = cachedGrad;
-          ctx.beginPath();
           if (ctx.roundRect) ctx.roundRect(x, y, bw, h + bw, radius);
           else ctx.rect(x, y, bw, h + bw);
-          ctx.fill();
-
-          const col = cachedBarColors[i];
-          if (col && h > 6 * dpr) {
-            ctx.fillStyle = col.topCss;
-            ctx.fill();
-          }
+          hasBars = true;
         }
       }
+      if (hasBars) ctx.fill();
     }
 
     if (!vizParticles.length) {
@@ -377,8 +378,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         vizParticles.push({
           fx: Math.random(),
           y: Math.random() * vizCanvasH,
-          r: (0.7 + Math.random() * 1.3) * dpr,
-          s: (5 + Math.random() * 13) * dpr,
+          r: 0.7 + Math.random() * 1.3,
+          s: 5 + Math.random() * 13,
           ph: Math.random() * Math.PI * 2
         });
       }
@@ -393,10 +394,10 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         }
         if (p.y < -4) { p.y = vizCanvasH + 4; p.fx = Math.random(); }
         const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(nowSec * 0.9 + p.ph));
-        const sway = Math.sin(nowSec * 0.4 + p.ph) * 6 * dpr;
+        const sway = Math.sin(nowSec * 0.4 + p.ph) * 6;
         ctx.fillStyle = `rgba(${rgb}, ${(0.22 * tw * pAlphaScale).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(left + p.fx * availW + sway, p.y, p.r, 0, Math.PI * 2);
+        ctx.arc(p.fx * availW + sway, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -440,8 +441,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       document.body.classList.toggle('viz-on', enabled);
     }
     if (active) {
-      sizeVizCanvas();
-      updateSidebarLeft();
+      updateLayout();
       if (!vizRaf) {
         lastDrawAt = 0;
         vizLastT = 0;
@@ -543,7 +543,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     applyVizParams,
     setLevels,
     resetAutosens,
-    sizeVizCanvas,
-    updateLayout: updateSidebarLeft
+    sizeVizCanvas: updateLayout,
+    updateLayout
   };
 }

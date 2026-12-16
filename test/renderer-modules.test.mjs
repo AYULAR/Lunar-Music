@@ -115,6 +115,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
   const rafQueue = new Map();
   let frameMaxBarRatio = 0;
   let frameMinBarX = Infinity;
+  let frameFillCalls = 0;
   let drawCalls = 0;
 
   const mockCtx = {
@@ -125,7 +126,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     globalAlpha: 1,
     save() {},
     restore() {},
-    clearRect() { frameMaxBarRatio = 0; frameMinBarX = Infinity; drawCalls++; },
+    clearRect() { frameMaxBarRatio = 0; frameMinBarX = Infinity; frameFillCalls = 0; drawCalls++; },
     fillRect() {},
     beginPath() {},
     arc() {},
@@ -133,13 +134,13 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     lineTo() {},
     bezierCurveTo() {},
     closePath() {},
-    fill() {},
+    fill() { frameFillCalls++; },
     stroke() {},
     roundRect(x, y, w, h) {
       if (x < frameMinBarX) frameMinBarX = x;
-      if (y < 800) {
-        const visibleH = 800 - y;
-        const maxH = 800 * 0.26;
+      if (y < mockCanvas.height) {
+        const visibleH = mockCanvas.height - y;
+        const maxH = mockCanvas.height * 0.26;
         const ratio = visibleH / maxH;
         if (ratio > frameMaxBarRatio) frameMaxBarRatio = ratio;
       }
@@ -151,6 +152,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
   const mockCanvas = {
     width: 1000,
     height: 800,
+    style: {},
     getContext() { return mockCtx; }
   };
   const artGlowEl = { style: {} };
@@ -191,11 +193,13 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     };
 
     let sidebarRight = 200;
+    let toolbarBottom = 48;
     const viz = createVisualizer({
       canvas: mockCanvas,
       getExpanded: () => true,
       getAccentRgb: () => '167, 139, 250',
       getSidebarEl: () => ({ getBoundingClientRect: () => ({ right: sidebarRight }) }),
+      getToolbarEl: () => ({ getBoundingClientRect: () => ({ bottom: toolbarBottom }) }),
       artGlowEl
     });
 
@@ -237,11 +241,23 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
       assert.ok(frameMaxBarRatio < 0.95, `resume must not spike to ceiling, got ${frameMaxBarRatio}`);
     }
 
-    // Theater mode hides sidebar (right becomes 0): updateLayout moves bars to left screen edge.
-    assert.ok(frameMinBarX >= 200, `bars should start right of sidebar before theater mode (got ${frameMinBarX})`);
+    // Bars mode batches all bars into a single ctx.fill() call (plus 24 particle fills).
+    assert.ok(frameFillCalls <= 26, `bars mode should batch all bars into 1 fill call (got ${frameFillCalls})`);
+
+    // Normal expanded mode positions canvas clear of sidebar & toolbar; theater mode expands to full screen.
+    assert.equal(mockCanvas.style.left, '200px');
+    assert.equal(mockCanvas.style.top, '48px');
+    assert.equal(mockCanvas.width, 800);
+    assert.equal(mockCanvas.height, 752);
+    assert.ok(frameMinBarX < 20, `bars should draw starting near canvas local x=0 (got ${frameMinBarX})`);
     sidebarRight = 0;
+    toolbarBottom = 0;
     viz.updateLayout();
     tickFrame(17);
+    assert.equal(mockCanvas.style.left, '0px');
+    assert.equal(mockCanvas.style.top, '0px');
+    assert.equal(mockCanvas.width, 1000);
+    assert.equal(mockCanvas.height, 800);
     assert.ok(frameMinBarX < 20, `bars should extend to left edge in theater mode (got ${frameMinBarX})`);
 
     // Wave mode renders cleanly without throwing.
