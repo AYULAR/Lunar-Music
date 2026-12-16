@@ -16,6 +16,7 @@ test('createSettingsStore returns defaults when file does not exist', () => {
     assert.equal(loaded.theme, SETTINGS_DEFAULTS.theme);
     assert.equal(loaded.volume, SETTINGS_DEFAULTS.volume);
     assert.equal(loaded.pitchPreserveFormant, false);
+    assert.equal(loaded.lowPowerMode, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -8,6 +8,7 @@ export function renderSettingsPage(deps) {
     saveSettingsPatch,
     applyTheme,
     applyReduceMotion,
+    applyLowPowerMode,
     applyVisualizer,
     applyVizIntensity,
     applyVizBars,
@@ -223,6 +224,11 @@ export function renderSettingsPage(deps) {
     themeRow.appendChild(b);
   }
   toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; saveSettingsPatch({ reduceMotion: v }); applyReduceMotion(v); });
+  toggle(general, '軽量モード（ゲーム・省電力向け）', st.lowPowerMode === true, (v) => { st.lowPowerMode = v; saveSettingsPatch({ lowPowerMode: v }); applyLowPowerMode(v); });
+  const lowPowerNote = document.createElement('p');
+  lowPowerNote.className = 'modal-status';
+  lowPowerNote.textContent = 'ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷を大幅に下げます。ゲーム中など描画が重いときに有効にしてください。';
+  general.appendChild(lowPowerNote);
   const speedRow = row(general, '再生速度（既定）');
   for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
     const b = document.createElement('button');

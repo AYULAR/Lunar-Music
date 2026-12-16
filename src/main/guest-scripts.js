@@ -252,8 +252,11 @@ function guestInstallVisualizer() {
   })();
   var freqBuf = null;
   var tick = function () {
-    requestAnimationFrame(tick);
+    window.__lunarVizRaf = 0;
     if (!window.__lunarVizOn) return;
+    window.__lunarVizRaf = requestAnimationFrame(tick);
+    var v = document.querySelector('video');
+    if (v && v.paused) { window.__lunarViz = null; return; }
     var g = window.__lunarGraph;
     if (!g || !g.an) { window.__lunarViz = null; return; }
     // cava core, WebAudio edition: sum LINEAR magnitudes per log band
@@ -274,11 +277,25 @@ function guestInstallVisualizer() {
     }
     window.__lunarViz = { bands: bands, bass: bands[0] || 0 };
   };
-  requestAnimationFrame(tick);
+  window.__lunarVizStart = function () {
+    if (!window.__lunarVizRaf && window.__lunarVizOn) {
+      window.__lunarVizRaf = requestAnimationFrame(tick);
+    }
+  };
+  if (window.__lunarVizOn) window.__lunarVizStart();
   return true;
 }
 function guestSetVisualizer(on) {
   window.__lunarVizOn = !!on;
+  if (on) {
+    if (window.__lunarVizStart) window.__lunarVizStart();
+  } else {
+    if (window.__lunarVizRaf) {
+      cancelAnimationFrame(window.__lunarVizRaf);
+      window.__lunarVizRaf = 0;
+    }
+    window.__lunarViz = null;
+  }
   return true;
 }
 function guestGetVizLevels() {

@@ -21,10 +21,16 @@ export function vizResample(src, count = VIZ_BANDS) {
   return out;
 }
 
-export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl }) {
+export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl, artGlowEl }) {
   const ctx = canvas ? canvas.getContext('2d') : null;
   let visualizerSetting = true;
   let reduceMotionSetting = false;
+  let lowPowerSetting = false;
+  let isPlaying = false;
+  let cachedSidebarRight = 0;
+  let cachedGradKey = '';
+  let cachedGrad = null;
+  let lastDrawAt = 0;
   let vizTarget = { bass: 0, level: 0 };
   let vizBarWidthRatio = 0.66;
   let vizBarMaxH = 0.26;
@@ -54,9 +60,19 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   let vizCanvasH = 0;
 
   function setVizVars(bass, level) {
-    const de = document.documentElement.style;
-    de.setProperty('--viz-bass', bass.toFixed(3));
-    de.setProperty('--viz-level', level.toFixed(3));
+    if (!artGlowEl) return;
+    if (bass > 0.001 || level > 0.001) {
+      artGlowEl.style.transform = `scale(${(1 + bass * 0.14).toFixed(3)})`;
+      artGlowEl.style.opacity = (0.72 + Math.min(0.28, bass * 0.35)).toFixed(3);
+    } else {
+      artGlowEl.style.transform = '';
+      artGlowEl.style.opacity = '';
+    }
+  }
+
+  function updateSidebarLeft() {
+    const sideEl = getSidebarEl ? getSidebarEl() : null;
+    cachedSidebarRight = sideEl ? sideEl.getBoundingClientRect().right : 0;
   }
 
   function sizeVizCanvas() {
@@ -68,10 +84,17 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       canvas.width = vizCanvasW;
       canvas.height = vizCanvasH;
     }
+    cachedGradKey = '';
   }
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('resize', sizeVizCanvas);
+    window.addEventListener('resize', () => {
+      sizeVizCanvas();
+      updateSidebarLeft();
+    });
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => syncVizState());
   }
 
   function drawVizCanvas(dtMs) {
@@ -131,34 +154,39 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const rgb = (getAccentRgb && getAccentRgb()) || '167, 139, 250';
     ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    const sideEl = getSidebarEl ? getSidebarEl() : null;
-    const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
+    const left = Math.round(cachedSidebarRight * dpr);
     const availW = Math.max(0, vizCanvasW - left);
     const maxH = vizCanvasH * vizBarMaxH;
     const idle = 1 - vizCurrent.level;
     const bars = vizBarCount;
     const slot = availW / bars;
     const bw = Math.max(2, slot * vizBarWidthRatio);
-    const partsRgb = vizColorMode === 'gaming'
+    const isGaming = vizColorMode === 'gaming';
+    const partsRgb = isGaming
       ? hslToRgb((now * 0.045) % 360, 0.85, 0.6)
       : vizColorMode === 'custom'
         ? vizCustomColor
         : rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
     const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
-    const isGaming = vizColorMode === 'gaming';
-    const gBot = isGaming
-      ? hslToRgb(baseHue, 1, 0.5)
-      : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
-    const gMid = isGaming
-      ? hslToRgb(baseHue + 45, 1, 0.55)
-      : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
-    const gTop = isGaming
-      ? hslToRgb(baseHue + 90, 1, 0.65)
-      : hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
-    const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-    grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : '.9'})`);
-    grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.75' : '.6'})`);
-    grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.55' : '.45'})`);
+    const gradKey = `${vizCanvasH}:${Math.round(maxH)}:${vizColorMode}:${rgb}:${isGaming ? Math.floor(now / 120) : ''}`;
+    let grad = cachedGrad;
+    if (!grad || cachedGradKey !== gradKey) {
+      const gBot = isGaming
+        ? hslToRgb(baseHue, 1, 0.5)
+        : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
+      const gMid = isGaming
+        ? hslToRgb(baseHue + 45, 1, 0.55)
+        : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
+      const gTop = isGaming
+        ? hslToRgb(baseHue + 90, 1, 0.65)
+        : hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
+      grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
+      grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : '.9'})`);
+      grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.75' : '.6'})`);
+      grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.55' : '.45'})`);
+      cachedGrad = grad;
+      cachedGradKey = gradKey;
+    }
     ctx.fillStyle = grad;
     if (vizStyle === 'wave') {
       const pts = [];
@@ -254,27 +282,41 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   function vizLoop() {
     vizRaf = requestAnimationFrame(vizLoop);
     const now = performance.now();
-    const dt = vizLastT ? Math.min(100, now - vizLastT) : 16;
+    if (lastDrawAt && now - lastDrawAt < 30) return;
+    lastDrawAt = now;
+    const dt = vizLastT ? Math.min(100, now - vizLastT) : 33;
     vizLastT = now;
     const k = 1 - Math.exp(-dt / 90);
     vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
     vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
     setVizVars(vizCurrent.bass, vizCurrent.level);
     if (getExpanded() && !document.body.classList.contains('closing')) {
-      sizeVizCanvas();
       drawVizCanvas(dt);
     }
   }
 
   function syncVizState() {
-    const active = visualizerSetting && !reduceMotionSetting && getExpanded();
-    document.body.classList.toggle('viz-on', visualizerSetting && !reduceMotionSetting);
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    const enabled = visualizerSetting && !reduceMotionSetting && !lowPowerSetting;
+    const active = enabled && getExpanded() && isPlaying && !hidden;
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle('viz-on', enabled);
+    }
     if (active) {
-      if (!vizRaf) vizLoop();
+      sizeVizCanvas();
+      updateSidebarLeft();
+      if (!vizRaf) {
+        lastDrawAt = 0;
+        vizLastT = 0;
+        vizLoop();
+      }
     } else {
       if (vizRaf) cancelAnimationFrame(vizRaf);
       vizRaf = null;
-      if (!visualizerSetting || reduceMotionSetting) {
+      if (ctx && canvas && canvas.width && canvas.height) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      if (!enabled || !isPlaying) {
         vizTarget = { bass: 0, level: 0 };
         vizCurrent = { bass: 0, level: 0 };
         vizSamples.length = 0;
@@ -290,6 +332,18 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
 
   function setReduceMotion(on) {
     reduceMotionSetting = !!on;
+    syncVizState();
+  }
+
+  function setLowPower(on) {
+    lowPowerSetting = !!on;
+    syncVizState();
+  }
+
+  function setPlaying(playing) {
+    const next = !!playing;
+    if (next === isPlaying) return;
+    isPlaying = next;
     syncVizState();
   }
 
@@ -332,6 +386,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   function resetAutosens() {
     vizAutosens = 1;
     vizSensInit = true;
+    cachedGradKey = '';
   }
 
   return {
@@ -339,6 +394,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     setVizVars,
     applyVisualizer,
     setReduceMotion,
+    setLowPower,
+    setPlaying,
     applyVizIntensity,
     applyVizBars,
     applyVizParams,

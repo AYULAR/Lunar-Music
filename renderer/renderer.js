@@ -158,18 +158,26 @@ const viz = createVisualizer({
   canvas: document.getElementById('vizCanvas'),
   getExpanded: () => document.body.classList.contains('expanded'),
   getAccentRgb: () => document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250',
-  getSidebarEl: () => document.getElementById('sidebar')
+  getSidebarEl: () => document.getElementById('sidebar'),
+  artGlowEl: document.querySelector('.art-glow')
 });
 const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
 
-// Reduced motion is an app setting (default off), independent of the OS.
+// Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;
 function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
   document.body.classList.toggle('reduced-motion', reduceMotionSetting);
   viz.setReduceMotion(reduceMotionSetting);
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
+}
+let lowPowerSetting = false;
+function applyLowPowerMode(on) {
+  lowPowerSetting = !!on;
+  document.body.classList.toggle('low-power', lowPowerSetting);
+  viz.setLowPower(lowPowerSetting);
+  if (lowPowerSetting && typeof hideSplash === 'function') hideSplash();
 }
 function applyUnofficialNote(on) {
   document.body.classList.toggle('hide-unofficial', !on);
@@ -1481,6 +1489,7 @@ function renderSettingsPage() {
     saveSettingsPatch,
     applyTheme,
     applyReduceMotion,
+    applyLowPowerMode,
     applyVisualizer,
     applyVizIntensity,
     applyVizBars,
@@ -2723,6 +2732,7 @@ window.lunar.onState((s) => {
   }
   const playingForUi = playing || !!(pendingOptimisticId && s.videoId === pendingOptimisticId);
   document.body.classList.toggle('playing', playingForUi);
+  viz.setPlaying(isPlayingState);
   els.status.textContent = s.isAd ? '広告を再生中' : (playing ? '再生中' : (pendingOptimisticId && s.videoId === pendingOptimisticId ? '読み込み中' : '一時停止中'));
   els.shuffleBtn.classList.toggle('active', !!s.shuffleActive);
   setRepeatMode(els.repeatBtn, s.repeatLabel);
@@ -2758,7 +2768,7 @@ function estimatedPositionSec() {
   return duration ? Math.min(duration, est) : est;
 }
 setInterval(() => {
-  if (!isPlayingState || !duration || seeking) return;
+  if (document.hidden || !isPlayingState || !duration || seeking) return;
   const est = estimatedPositionSec();
   els.curTime.textContent = fmt(est);
   const pct = (est / duration) * 100;
@@ -2774,6 +2784,7 @@ function applyAllSettings(st) {
   if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   applyTheme(st.theme);
   applyReduceMotion(st.reduceMotion === true);
+  applyLowPowerMode(st.lowPowerMode === true);
   applyVisualizer(st.visualizer !== false);
   applyVizIntensity(st.vizIntensity);
   applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount);

@@ -143,6 +143,8 @@ function safeSend(channel, ...args) {
 /* ------------------------------------------------------------------ */
 
 let win = null;
+let winMinimized = false;
+let winVisible = true;
 let guest = null;
 let mode = 'player'; // 'player' | 'browse'
 let lastState = null;
@@ -388,6 +390,12 @@ function createWindow() {
     }, 3500);
   });
   win.on('resize', relayout);
+  winMinimized = false;
+  winVisible = true;
+  win.on('minimize', () => { winMinimized = true; syncGuestVisualizerActive(); });
+  win.on('restore', () => { winMinimized = false; syncGuestVisualizerActive(); });
+  win.on('hide', () => { winVisible = false; syncGuestVisualizerActive(); });
+  win.on('show', () => { winVisible = true; syncGuestVisualizerActive(); });
 
   let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
@@ -424,8 +432,8 @@ function createWindow() {
       runInGuest(guest, guestApplyAudio, st);
       runInGuest(guest, guestInstallStatsGuard);
       runInGuest(guest, guestSetRecordHistory, st.recordYtmHistory !== false);
-      runInGuest(guest, guestInstallVisualizer);
-      runInGuest(guest, guestSetVisualizer, st.visualizer !== false);
+      guestVizEnabledSent = null;
+      runInGuest(guest, guestInstallVisualizer).then(() => syncGuestVisualizerActive());
       if (!restoringPlayback) {
         runInGuest(guest, guestSetVolume, st.volume != null ? st.volume : 0.8);
       }
@@ -1675,9 +1683,9 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
   if (patch && patch.resumePlayback === false) saveSettings({ playbackState: null });
   if (patch && (patch.discordPresence !== undefined || patch.discordClientId !== undefined)) discordDisconnect();
-  if (patch && patch.visualizer !== undefined && guestReady()) {
-    await runInGuest(guest, guestInstallVisualizer);
-    await runInGuest(guest, guestSetVisualizer, patch.visualizer === true);
+  if (patch && (patch.visualizer !== undefined || patch.lowPowerMode !== undefined || patch.reduceMotion !== undefined || patch.playbackEngine !== undefined)) {
+    if (patch.visualizer === true && guestReady()) await runInGuest(guest, guestInstallVisualizer);
+    syncGuestVisualizerActive();
   }
   if (guestReady()) {
     if (Number(next.pitchSemitones)) await ensureGuestPitchShifter(guest);
@@ -1741,19 +1749,50 @@ ipcMain.handle('get-queue', async (_e, videoId) => {
   });
 });
 /* ---- Visualizer sampling + sleep timer ---- */
-// Sample fast only while the expanded player is on screen; collapsed,
-// the levels only feed the artwork glow, so 250ms is plenty and saves
-// ~25 executeJavaScript round-trips per second.
+// Sample only when the expanded player is on screen, visible, and playing,
+// and neither lowPowerMode nor reduceMotion is enabled.
 let vizActive = false;
+let guestVizEnabledSent = null;
 let vizSampleTimer = null;
-ipcMain.handle('viz-active', (_e, on) => { vizActive = !!on; return true; });
+function shouldSampleVisualizer(st = loadSettings()) {
+  return vizActive
+    && st.visualizer !== false
+    && st.lowPowerMode !== true
+    && st.reduceMotion !== true
+    && st.playbackEngine !== 'mpv'
+    && !winMinimized
+    && winVisible
+    && guestReady();
+}
+function syncGuestVisualizerActive() {
+  if (!guestReady()) return;
+  const st = loadSettings();
+  const want = st.visualizer !== false
+    && st.lowPowerMode !== true
+    && st.reduceMotion !== true
+    && st.playbackEngine !== 'mpv'
+    && vizActive
+    && !winMinimized
+    && winVisible;
+  if (want === guestVizEnabledSent) return;
+  guestVizEnabledSent = want;
+  runInGuest(guest, guestSetVisualizer, want).catch(() => {});
+}
+ipcMain.handle('viz-active', (_e, on) => {
+  vizActive = !!on;
+  syncGuestVisualizerActive();
+  return true;
+});
 (function vizSampleLoop() {
+  let active = false;
   const schedule = () => {
-    vizSampleTimer = setTimeout(vizSampleLoop, vizActive ? 33 : 250);
+    vizSampleTimer = setTimeout(vizSampleLoop, active ? 33 : 500);
   };
   try {
     const st = loadSettings();
-    if (st.visualizer !== true || st.playbackEngine === 'mpv' || !guestReady()) {
+    const paused = !!(lastState && lastState.paused);
+    active = shouldSampleVisualizer(st) && !paused;
+    if (!active) {
       schedule();
       return;
     }

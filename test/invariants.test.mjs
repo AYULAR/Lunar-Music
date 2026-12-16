@@ -45,3 +45,15 @@ test('electron-builder packaging and renderer ES module/theme invariants hold', 
   const rendererSrc = readRel('renderer/renderer.js');
   assert.ok(rendererSrc.includes('window.applyTheme = applyTheme;'), 'window.applyTheme must stay exposed');
 });
+
+test('low-power CSS disables backdrop-filter and guestSetVisualizer cancels idle rAF', () => {
+  const cssSrc = readRel('renderer/style.css');
+  assert.match(cssSrc, /body\.low-power[\s\S]*backdrop-filter:\s*none\s*!important/);
+
+  const guestSrc = readRel('src/main/guest-scripts.js');
+  const setVizStart = guestSrc.indexOf('function guestSetVisualizer(');
+  const setVizEnd = guestSrc.indexOf('function guestGetVizLevels(');
+  assert.ok(setVizStart >= 0 && setVizEnd > setVizStart);
+  const setVizFn = guestSrc.slice(setVizStart, setVizEnd);
+  assert.ok(setVizFn.includes('cancelAnimationFrame(window.__lunarVizRaf)'), 'guestSetVisualizer must cancel rAF when disabled');
+});
