@@ -4,7 +4,6 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { computeMpvPitchConfig, buildMpvAudioFilters } = require('../src/main/mpv-audio.js');
-const { parseCavaFrame } = require('../src/main/mpv-visualizer.js');
 
 test('computeMpvPitchConfig selects pitch prop normally and rubberband when preserving formants', () => {
   const flat = computeMpvPitchConfig({ pitchSemitones: 0, pitchPreserveFormant: false });
@@ -42,18 +41,4 @@ test('buildMpvAudioFilters builds combined EQ, preamp, loudness, silence skip, l
   assert.ok(!af.includes('equalizer=f=230'));
   assert.ok(af.includes('silenceremove=stop_periods=-1:stop_duration=0.6:stop_threshold=-42dB'));
   assert.ok(af.includes('alimiter=limit=0.95:attack=5:release=50'));
-});
-
-test('parseCavaFrame converts 16-bit LE binary samples into normalized 0..1 bands', () => {
-  assert.equal(parseCavaFrame(Buffer.alloc(10), 48), null);
-  const buf = Buffer.alloc(48 * 2);
-  buf.writeUInt16LE(65535, 0);
-  buf.writeUInt16LE(32768, 2);
-  buf.writeUInt16LE(0, 4);
-  const frame = parseCavaFrame(buf, 48);
-  assert.equal(frame.bands.length, 48);
-  assert.equal(frame.bands[0], 1);
-  assert.equal(frame.bass, 1);
-  assert.ok(Math.abs(frame.bands[1] - 0.5) < 0.001);
-  assert.equal(frame.bands[2], 0);
 });

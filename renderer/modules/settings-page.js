@@ -246,18 +246,22 @@ export function renderSettingsPage(deps) {
   const engineRow = row(general, '再生エンジン');
   const engineSel = document.createElement('select');
   engineSel.className = 'settings-select';
-  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・MV対応）'], ['mpv', 'mpvエンジン（超軽量・cavaビジュアライザー対応）']]) {
+  for (const [val, label] of [
+    ['direct', 'ダイレクトエンジン（超軽量・最速・推奨）'],
+    ['guest', 'ゲストエンジン（公式ページで再生・MV対応）'],
+    ['mpv', 'mpvエンジン（外部mpvで再生）']
+  ]) {
     const o = document.createElement('option');
     o.value = val;
     o.textContent = label;
     engineSel.appendChild(o);
   }
-  engineSel.value = st.playbackEngine === 'mpv' ? 'mpv' : 'guest';
+  engineSel.value = ['guest', 'mpv', 'direct'].includes(st.playbackEngine) ? st.playbackEngine : 'guest';
   engineSel.addEventListener('change', () => { st.playbackEngine = engineSel.value; saveSettingsPatch({ playbackEngine: engineSel.value }); });
   engineRow.appendChild(engineSel);
   const engineNote = document.createElement('p');
   engineNote.className = 'modal-status';
-  engineNote.textContent = 'mpvエンジン：裏の公式ページを起動せず最小メモリで直接再生します。イコライザー・音量均一化・無音スキップ・音程（フォルマント維持）・フェードイン・ビジュアライザー（cava）に対応します。ゲストエンジン：動画再生（MV表示）や音声出力デバイス選択に対応します。切り替えは次の曲から適用されます。';
+  engineNote.textContent = 'ダイレクト（推奨）：裏の公式ページや外部アプリを使わず本体だけで再生し、最も軽量で曲切り替えも高速です。EQ・音量均一化・無音スキップ・音程（フォルマント維持）・ビジュアライザーもそのまま使えます。ゲストはMV映像表示が必要なときに選択してください。';
   general.appendChild(engineNote);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });

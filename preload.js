@@ -95,5 +95,13 @@ contextBridge.exposeInMainWorld('lunar', {
     const fn = (_e, p) => cb(p);
     ipcRenderer.on('download-progress', fn);
     return () => ipcRenderer.removeListener('download-progress', fn);
-  }
+  },
+  onDirectCommand: (cb) => {
+    const fn = (_e, cmd) => cb(cmd);
+    ipcRenderer.on('direct-command', fn);
+    return () => ipcRenderer.removeListener('direct-command', fn);
+  },
+  sendDirectState: (state) => ipcRenderer.send('direct:state', state),
+  sendDirectEnded: (videoId) => ipcRenderer.invoke('direct:ended', videoId),
+  sendDirectError: (videoId, reason) => ipcRenderer.invoke('direct:error', videoId, reason)
 });
