@@ -101,7 +101,9 @@ const { createDiskCache } = require('./src/main/disk-cache');
 const { parseLrc } = require('./src/main/lyrics');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
-const headersCtrl = createSessionHeadersController();
+const headersCtrl = createSessionHeadersController({
+  isHeadless: () => !videoMode && mode !== 'browse'
+});
 const queue = createQueueManager({
   fetchGuestQueueItems: (id) => fetchGuestQueueItems(id),
   getLastState: () => lastState
@@ -212,6 +214,7 @@ async function applyAdblock(sess) {
     });
     blocker.enableBlockingInSession(sess);
     headersCtrl.setAdblockHandler((details, cb) => blocker.onHeadersReceived(details, cb));
+    headersCtrl.setAdblockBeforeRequestHandler((details, cb) => blocker.onBeforeRequest(details, cb));
     headersCtrl.install(sess);
     console.log('[lunar] adblock enabled');
   } catch (err) {
@@ -414,7 +417,6 @@ function createWindow() {
   let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
   headersCtrl.install(sess);
-  applyAdblock(sess);
 
   guest = new WebContentsView({
     webPreferences: {
@@ -481,14 +483,28 @@ function createWindow() {
       guest.webContents.loadURL(`https://music.youtube.com/watch?v=${testId}`).catch(() => {});
     }
   });
-  // In mpv mode the guest page is not needed for playback; skip the
-  // heavy initial load (it lazy-loads when Browse mode is opened).
-  if (loadSettings().playbackEngine !== 'mpv') {
-    guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
-  } else if (!playbackRestored) {
-    playbackRestored = true;
-    restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
-  }
+  // Defer background boot (adblock + hidden guest page load) slightly until after
+  // the main UI finishes its initial paint so startup feels instantaneous.
+  let bgBooted = false;
+  const bootBackgroundServices = async () => {
+    if (bgBooted) return;
+    bgBooted = true;
+    await applyAdblock(sess);
+    if (!guestReady()) return;
+    if (loadSettings().playbackEngine !== 'mpv') {
+      const cur = guest.webContents.getURL();
+      if (!cur || cur === 'about:blank') {
+        guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+      }
+    } else if (!playbackRestored) {
+      playbackRestored = true;
+      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
+    }
+  };
+  win.webContents.once('did-finish-load', () => {
+    setTimeout(() => { bootBackgroundServices().catch(() => {}); }, 80);
+  });
+  setTimeout(() => { bootBackgroundServices().catch(() => {}); }, 1200);
   relayout();
   startPolling();
 }
@@ -2276,7 +2292,7 @@ if (gotSingleInstanceLock && !process.env.AURA_TEST_SEARCH) {
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     createWindow();
     applyMediaKeys();
-    syncApiServer();
+    setTimeout(syncApiServer, 300);
   });
 }
 app.on('will-quit', () => {

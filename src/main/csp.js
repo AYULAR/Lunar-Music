@@ -1,3 +1,27 @@
+const AUTH_OR_CAPTCHA_RE = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com)$/i;
+const RECAPTCHA_RE = /(?:gstatic\.com|google\.com)\/recaptcha/i;
+
+/**
+ * Determine whether a hidden guest resource request can be safely skipped while headless.
+ * Never blocks main/sub documents, media, scripts, XHR, or Google auth/captcha flows.
+ */
+function shouldBlockGuestResource(details, isHeadless) {
+  if (!isHeadless || !details) return false;
+  const type = details.resourceType;
+  if (type !== 'image' && type !== 'font') return false;
+  const rawUrl = String(details.url || '');
+  if (!/^https?:\/\//i.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (AUTH_OR_CAPTCHA_RE.test(parsed.hostname) || RECAPTCHA_RE.test(rawUrl)) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Relax YouTube Music main-frame CSP `script-src` just enough to allow
  * `blob:` AudioWorklet module loading (and WASM execution) for SignalsmithStretch.
@@ -26,13 +50,19 @@ function patchMusicCspHeaders(details, responseHeaders) {
 }
 
 /**
- * Chain an optional adblocker `onHeadersReceived` hook with `patchMusicCspHeaders`
- * on a single Electron session listener slot.
+ * Chain optional adblocker `onHeadersReceived` and `onBeforeRequest` hooks
+ * with `patchMusicCspHeaders` and headless resource blocking on one session.
  */
-function createSessionHeadersController() {
+function createSessionHeadersController(opts = {}) {
   let adblockHeadersHandler = null;
+  let adblockBeforeRequestHandler = null;
+  const isHeadlessFn = typeof opts.isHeadless === 'function' ? opts.isHeadless : () => false;
+
   function setAdblockHandler(fn) {
     adblockHeadersHandler = typeof fn === 'function' ? fn : null;
+  }
+  function setAdblockBeforeRequestHandler(fn) {
+    adblockBeforeRequestHandler = typeof fn === 'function' ? fn : null;
   }
   function install(sess) {
     sess.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (details, callback) => {
@@ -45,8 +75,19 @@ function createSessionHeadersController() {
       if (adblockHeadersHandler) adblockHeadersHandler(details, finish);
       else finish({});
     });
+    sess.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+      if (shouldBlockGuestResource(details, isHeadlessFn())) {
+        callback({ cancel: true });
+        return;
+      }
+      if (adblockBeforeRequestHandler) {
+        adblockBeforeRequestHandler(details, callback);
+      } else {
+        callback({});
+      }
+    });
   }
-  return { setAdblockHandler, install };
+  return { setAdblockHandler, setAdblockBeforeRequestHandler, install };
 }
 
-module.exports = { patchMusicCspHeaders, createSessionHeadersController };
+module.exports = { shouldBlockGuestResource, patchMusicCspHeaders, createSessionHeadersController };

@@ -1218,6 +1218,7 @@ function makeRow(item, index, opts = {}) {
     const img = document.createElement('img');
     img.alt = '';
     img.loading = 'lazy';
+    img.decoding = 'async';
     if (item.kind === 'artist') img.className = 'circle';
     img.src = item.thumbnail;
     const play = document.createElement('span');
@@ -1292,6 +1293,7 @@ function makeCard(item, index) {
     const img = document.createElement('img');
     img.alt = '';
     img.loading = 'lazy';
+    img.decoding = 'async';
     if (item.kind === 'artist') img.className = 'circle';
     img.src = item.thumbnail;
     btn.appendChild(img);
@@ -1382,10 +1384,57 @@ function sectionHead(title, scroller) {
   return head;
 }
 
+let chunkObservers = [];
+function clearChunkObservers() {
+  for (const obs of chunkObservers) obs.disconnect();
+  chunkObservers = [];
+}
+
+function renderChunked(parent, items, makeEl, initialCount = 36, chunkSize = 40) {
+  if (!items || !items.length) return;
+  const firstEnd = Math.min(items.length, initialCount);
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < firstEnd; i++) {
+    frag.appendChild(makeEl(items[i], i));
+  }
+  parent.appendChild(frag);
+  if (firstEnd >= items.length) return;
+
+  let offset = firstEnd;
+  const sentinel = document.createElement('div');
+  sentinel.className = 'chunk-sentinel';
+  sentinel.style.height = '1px';
+  parent.appendChild(sentinel);
+
+  const obs = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    if (!parent.isConnected) {
+      obs.disconnect();
+      return;
+    }
+    const nextEnd = Math.min(items.length, offset + chunkSize);
+    const batch = document.createDocumentFragment();
+    for (let i = offset; i < nextEnd; i++) {
+      batch.appendChild(makeEl(items[i], i));
+    }
+    offset = nextEnd;
+    parent.insertBefore(batch, sentinel);
+    if (offset >= items.length) {
+      sentinel.remove();
+      obs.disconnect();
+    }
+  }, { root: els.pageSections, rootMargin: '600px' });
+  obs.observe(sentinel);
+  chunkObservers.push(obs);
+}
+
 function renderSections(container, sections, opts = {}) {
   const numbered = !!opts.numbered;
   const cards = !!opts.cards;
-  if (!opts.append) container.textContent = '';
+  if (!opts.append) {
+    clearChunkObservers();
+    container.textContent = '';
+  }
   for (const sec of sections || []) {
     if (!sec.items || !sec.items.length) continue;
     const block = document.createElement('div');
@@ -1401,7 +1450,7 @@ function renderSections(container, sections, opts = {}) {
       }
       const grid = document.createElement('div');
       grid.className = 'card-grid';
-      cardItems.forEach((item, i) => grid.appendChild(makeCard(item, i)));
+      renderChunked(grid, cardItems, (item, i) => makeCard(item, i));
       block.appendChild(grid);
     } else if (cards && cardItems.length) {
       const car = makeCarousel(cardItems);
@@ -1417,7 +1466,7 @@ function renderSections(container, sections, opts = {}) {
       const list = document.createElement('div');
       list.className = 'section-items' + (opts.twoCol ? ' two-col' : '');
       const rows = cards ? songItems : sec.items;
-      rows.forEach((item, i) => list.appendChild(makeRow(item, numbered ? i : undefined, opts)));
+      renderChunked(list, rows, (item, i) => makeRow(item, numbered ? i : undefined, opts));
       block.appendChild(list);
     }
     container.appendChild(block);

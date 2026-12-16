@@ -3,7 +3,38 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { patchMusicCspHeaders } = require('../src/main/csp.js');
+const { patchMusicCspHeaders, shouldBlockGuestResource } = require('../src/main/csp.js');
+
+test('shouldBlockGuestResource blocks images and fonts only while headless and preserves auth/captcha', () => {
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'image', url: 'https://lh3.googleusercontent.com/art=w544' }, true),
+    true
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'font', url: 'https://fonts.gstatic.com/s/roboto/v30.woff2' }, true),
+    true
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'image', url: 'https://lh3.googleusercontent.com/art=w544' }, false),
+    false
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'media', url: 'https://rr1---sn.googlevideo.com/videoplayback' }, true),
+    false
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'script', url: 'https://music.youtube.com/s/player/base.js' }, true),
+    false
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'image', url: 'https://accounts.google.com/SignIn/avatar.png' }, true),
+    false
+  );
+  assert.equal(
+    shouldBlockGuestResource({ resourceType: 'image', url: 'https://www.gstatic.com/recaptcha/api2/logo.png' }, true),
+    false
+  );
+});
 
 test('patchMusicCspHeaders adds blob: and wasm-unsafe-eval on music.youtube.com mainFrame', () => {
   const res = patchMusicCspHeaders(
