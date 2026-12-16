@@ -1556,7 +1556,7 @@ function openPitchModal() {
   els.modalBody.appendChild(presets);
   const note = document.createElement('p');
   note.className = 'modal-status';
-  note.textContent = 'ゲスト再生エンジンでは音程に合わせて速度も変わります（例: +2半音で約1.12倍速）。速度を変えずに音程だけ変えたい場合はmpv再生エンジンをご利用ください。';
+  note.textContent = '音程は再生中の音声をこちらで加工して変えます（速度は変わりません）。音声処理のため、わずかに遅延や質感の変化が生じる場合があります。';
   els.modalBody.appendChild(note);
   const actions = actionRow(els.modalBody);
   modalButton(actions, '閉じる', 'primary', () => closeModal());
@@ -2967,12 +2967,6 @@ function renderUnifiedQueue(container, rows, currentIndex, customActive) {
   const h = document.createElement('h3');
   h.className = 'section-title';
   h.textContent = 'キュー';
-  if (rows.length) {
-    const cnt = document.createElement('span');
-    cnt.className = 'q-count';
-    cnt.textContent = `${rows.length}曲`;
-    h.appendChild(cnt);
-  }
   head.appendChild(h);
   if (customActive) {
     const clearBtn = document.createElement('button');
@@ -3182,8 +3176,7 @@ window.lunar.onState((s) => {
     if (!firstToast && s.title && s.title !== currentTitleText) showToast(s);
     else if (!firstToast) pendingToast = { id: s.videoId, title: s.title || '', at: Date.now() };
     const wantRate = currentSettings && currentSettings.playbackRate;
-    const wantEff = wantRate ? wantRate * Math.pow(2, pitchSemitones / 12) : 0;
-    if (wantRate && Math.abs((s.playbackRate || 1) - wantEff) > 0.01 && !s.isAd) {
+    if (wantRate && Math.abs((s.playbackRate || 1) - wantRate) > 0.01 && !s.isAd) {
       window.lunar.setSpeed(wantRate);
     }
   } else if (pendingToast && s.videoId === pendingToast.id) {

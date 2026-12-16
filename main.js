@@ -386,6 +386,87 @@ function guestSetABLoop(range) {
   if (!range && window.__lunarABTimer) { clearInterval(window.__lunarABTimer); window.__lunarABTimer = null; }
   return true;
 }
+function guestDefinePitchShifter() {
+  window.__lunarMakePitchShifter = function (ctx, ratio) {
+    var N = 2048, HOP = 512, CAP = 32768;
+    var node = ctx.createScriptProcessor(4096, 2, 2);
+    var ratioV = Math.max(0.5, Math.min(2, ratio || 1));
+    var ringL = new Float32Array(CAP), ringR = new Float32Array(CAP);
+    var writePos = 0;
+    var readPos = 0;
+    var grainOutPos = 0;
+    var outPos = 0;
+    var accEndAbs = 0;
+    var primed = false;
+    var accL = new Float32Array(N + 8192), accR = new Float32Array(N + 8192);
+    var win = new Float32Array(N);
+    for (var i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
+    node.__setRatio = function (r) { ratioV = Math.max(0.5, Math.min(2, r || 1)); };
+    function ringAt(arr, pos) {
+      var p = Math.floor(pos), f = pos - p;
+      var a = arr[((p % CAP) + CAP) % CAP];
+      var b = arr[(((p + 1) % CAP) + CAP) % CAP];
+      return a + (b - a) * f;
+    }
+    node.onaudioprocess = function (e) {
+      var iL = e.inputBuffer.getChannelData(0), iR = e.inputBuffer.getChannelData(1);
+      var oL = e.outputBuffer.getChannelData(0), oR = e.outputBuffer.getChannelData(1);
+      var bs = iL.length;
+      for (var i = 0; i < bs; i++) {
+        var idx = writePos % CAP;
+        ringL[idx] = iL[i]; ringR[idx] = iR[i];
+        writePos++;
+      }
+      oL.fill(0); oR.fill(0);
+      if (!primed) {
+        var latency = N * 2 + HOP * 4;
+        if (writePos < latency + N) return;
+        primed = true;
+        readPos = writePos - latency;
+        grainOutPos = outPos;
+      }
+      while (grainOutPos < outPos + bs) {
+        if (readPos + N * ratioV > writePos) break;
+        var accIdx = grainOutPos - outPos;
+        if (accIdx < 0) accIdx = 0;
+        if (accIdx + N > accL.length) break;
+        var startPos = readPos;
+        if (accEndAbs > grainOutPos) {
+          // WSOLA alignment: shift this grain to best match the
+          // already-synthesized overlap tail (phase coherence).
+          var bestD = 0, bestScore = -Infinity;
+          for (var d = -256; d <= 256; d++) {
+            var cand = readPos + d;
+            if (cand + N * ratioV > writePos) continue;
+            var score = 0;
+            for (var cj = 0; cj < 256; cj++) score += accL[accIdx + cj] * ringAt(ringL, cand + cj * ratioV);
+            if (score > bestScore) { bestScore = score; bestD = d; }
+          }
+          startPos = readPos + bestD;
+        }
+        for (var j = 0; j < N; j++) {
+          var w = win[j] * 0.5;
+          var spos = startPos + j * ratioV;
+          var oi = accIdx + j;
+          accL[oi] += ringAt(ringL, spos) * w;
+          accR[oi] += ringAt(ringR, spos) * w;
+        }
+        accEndAbs = grainOutPos + N;
+        readPos += HOP;
+        grainOutPos += HOP;
+      }
+      for (var k = 0; k < bs; k++) { oL[k] = accL[k]; oR[k] = accR[k]; }
+      accL.copyWithin(0, bs);
+      accR.copyWithin(0, bs);
+      outPos += bs;
+      var keep = Math.max(0, accEndAbs - outPos);
+      accL.fill(0, keep);
+      accR.fill(0, keep);
+    };
+    return node;
+  };
+  return true;
+}
 function guestSetRate(opts) {
   var v = document.querySelector('video');
   if (!v) return true;
@@ -421,7 +502,7 @@ function guestApplyAudio(st) {
   window.__lunarSettings = st;
   var v = document.querySelector('video');
   if (!v) return false;
-  if (!st.eqEnabled && !st.skipSilence && st.visualizer !== true && !window.__lunarGraph) return true;
+  if (!st.eqEnabled && !st.skipSilence && st.visualizer !== true && !Number(st.pitchSemitones) && !window.__lunarGraph) return true;
   if (!window.__lunarGraph) {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -439,14 +520,21 @@ function guestApplyAudio(st) {
       });
       var an = ac.createAnalyser();
       an.fftSize = 512;
-      src.connect(pre);
+      var bypass = ac.createGain();
+      var shiftGain = ac.createGain();
+      shiftGain.gain.value = 0;
+      var shifter = null;
+      try { if (window.__lunarMakePitchShifter) shifter = window.__lunarMakePitchShifter(ac, 1); } catch (e) { shifter = null; }
+      src.connect(bypass);
+      bypass.connect(pre);
+      if (shifter) { src.connect(shifter); shifter.connect(shiftGain); shiftGain.connect(pre); }
       var node = pre;
       bands.forEach(function (b) { node.connect(b); node = b; });
       node.connect(comp);
       comp.connect(vol);
       vol.connect(ac.destination);
       vol.connect(an);
-      window.__lunarGraph = { ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an };
+      window.__lunarGraph = { ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an, bypass: bypass, shiftGain: shiftGain, shifter: shifter, _pitchWired: !!shifter };
       if (!window.__lunarSilenceTimer) {
         window.__lunarSilenceTimer = setInterval(function () {
           var s2 = window.__lunarSettings || {};
@@ -476,6 +564,25 @@ function guestApplyAudio(st) {
   }
   var g = window.__lunarGraph;
   var now = g.ac.currentTime;
+  if (!g._pitchWired && window.__lunarMakePitchShifter) {
+    try {
+      var sh2 = window.__lunarMakePitchShifter(g.ac, 1);
+      var bp2 = g.ac.createGain();
+      var sg2 = g.ac.createGain();
+      sg2.gain.value = 0;
+      g.src.disconnect();
+      g.src.connect(bp2); bp2.connect(g.pre);
+      g.src.connect(sh2); sh2.connect(sg2); sg2.connect(g.pre);
+      g.bypass = bp2; g.shiftGain = sg2; g.shifter = sh2;
+      g._pitchWired = true;
+    } catch (e) {}
+  }
+  var pitchSemis = Math.round(Number(st.pitchSemitones) || 0);
+  var pitchRatio = Math.pow(2, pitchSemis / 12);
+  if (g.shifter && g.shifter.__setRatio) { try { g.shifter.__setRatio(pitchRatio); } catch (e) {} }
+  var useShift = pitchSemis !== 0 && !!g.shifter;
+  if (g.bypass) g.bypass.gain.setTargetAtTime(useShift ? 0 : 1, now, 0.03);
+  if (g.shiftGain) g.shiftGain.gain.setTargetAtTime(useShift ? 1 : 0, now, 0.03);
   g.bands.forEach(function (b, i) {
     var gainDb = st.eqEnabled ? (st.eqGains && st.eqGains[i] ? st.eqGains[i] : 0) : 0;
     b.gain.setTargetAtTime(gainDb, now, 0.05);
@@ -1116,7 +1223,12 @@ function applyPlaybackRate() {
     return true;
   }
   if (!guestReady()) return false;
-  return runInGuest(guest, guestSetRate, { rate: tempo * Math.pow(2, semis / 12), preservePitch: semis === 0 });
+  // Pitch is handled by our WebAudio shifter on the output side; the
+  // guest player itself runs at tempo only (pitch preserved by the
+  // element, shifted by the graph), so speed does not change.
+  return runInGuest(guest, guestDefinePitchShifter).catch(() => true)
+    .then(() => runInGuest(guest, guestApplyAudio, loadSettings()))
+    .then(() => runInGuest(guest, guestSetRate, { rate: tempo, preservePitch: true }));
 }
 function playerSetABLoop(range) {
   const valid = range && isFinite(range.a) && isFinite(range.b) && Number(range.b) > Number(range.a);
