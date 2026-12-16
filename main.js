@@ -381,90 +381,22 @@ function guestSetABLoop(range) {
   if (!range && window.__lunarABTimer) { clearInterval(window.__lunarABTimer); window.__lunarABTimer = null; }
   return true;
 }
-function guestDefinePitchShifter() {
-  window.__lunarMakePitchShifter = function (ctx, ratio) {
-    var N = 2048, HOP = 512, CAP = 32768;
-    var node = ctx.createScriptProcessor(4096, 2, 2);
-    var ratioV = Math.max(0.5, Math.min(2, ratio || 1));
-    var ringL = new Float32Array(CAP), ringR = new Float32Array(CAP);
-    var writePos = 0;
-    var readPos = 0;
-    var grainOutPos = 0;
-    var outPos = 0;
-    var accEndAbs = 0;
-    var primed = false;
-    var accL = new Float32Array(N + 8192), accR = new Float32Array(N + 8192);
-    var win = new Float32Array(N);
-    for (var i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
-    node.__setRatio = function (r) { ratioV = Math.max(0.5, Math.min(2, r || 1)); };
-    function ringAt(arr, pos) {
-      var p = Math.floor(pos), f = pos - p;
-      var a = arr[((p % CAP) + CAP) % CAP];
-      var b = arr[(((p + 1) % CAP) + CAP) % CAP];
-      return a + (b - a) * f;
+function guestInstallTrustedWorkletShim() {
+  try {
+    if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function' && window.AudioWorklet && AudioWorklet.prototype && !AudioWorklet.prototype.__lunarPatched) {
+      var origAddModule = AudioWorklet.prototype.addModule;
+      var policy = null;
+      try { policy = window.trustedTypes.createPolicy('lunar-stretch', { createScriptURL: function (u) { return u; } }); } catch (e) { policy = null; }
+      AudioWorklet.prototype.addModule = function (url, options) {
+        var nextUrl = url;
+        if (typeof url === 'string' && policy) {
+          try { nextUrl = policy.createScriptURL(url); } catch (e) {}
+        }
+        return origAddModule.call(this, nextUrl, options);
+      };
+      AudioWorklet.prototype.__lunarPatched = true;
     }
-    node.onaudioprocess = function (e) {
-      var iL = e.inputBuffer.getChannelData(0), iR = e.inputBuffer.getChannelData(1);
-      var oL = e.outputBuffer.getChannelData(0), oR = e.outputBuffer.getChannelData(1);
-      var bs = iL.length;
-      if (Math.abs(ratioV - 1) < 1e-4) {
-        oL.fill(0); oR.fill(0);
-        primed = false;
-        return;
-      }
-      for (var i = 0; i < bs; i++) {
-        var idx = writePos % CAP;
-        ringL[idx] = iL[i]; ringR[idx] = iR[i];
-        writePos++;
-      }
-      oL.fill(0); oR.fill(0);
-      if (!primed) {
-        var latency = N * 2 + HOP * 4;
-        if (writePos < latency + N) return;
-        primed = true;
-        readPos = writePos - latency;
-        grainOutPos = outPos;
-      }
-      while (grainOutPos < outPos + bs) {
-        if (readPos + N * ratioV > writePos) break;
-        var accIdx = grainOutPos - outPos;
-        if (accIdx < 0) accIdx = 0;
-        if (accIdx + N > accL.length) break;
-        var startPos = readPos;
-        if (accEndAbs > grainOutPos) {
-          // WSOLA alignment: shift this grain to best match the
-          // already-synthesized overlap tail (phase coherence).
-          var bestD = 0, bestScore = -Infinity;
-          for (var d = -256; d <= 256; d++) {
-            var cand = readPos + d;
-            if (cand + N * ratioV > writePos) continue;
-            var score = 0;
-            for (var cj = 0; cj < 256; cj++) score += accL[accIdx + cj] * ringAt(ringL, cand + cj * ratioV);
-            if (score > bestScore) { bestScore = score; bestD = d; }
-          }
-          startPos = readPos + bestD;
-        }
-        for (var j = 0; j < N; j++) {
-          var w = win[j] * 0.5;
-          var spos = startPos + j * ratioV;
-          var oi = accIdx + j;
-          accL[oi] += ringAt(ringL, spos) * w;
-          accR[oi] += ringAt(ringR, spos) * w;
-        }
-        accEndAbs = grainOutPos + N;
-        readPos += HOP;
-        grainOutPos += HOP;
-      }
-      for (var k = 0; k < bs; k++) { oL[k] = accL[k]; oR[k] = accR[k]; }
-      accL.copyWithin(0, bs);
-      accR.copyWithin(0, bs);
-      outPos += bs;
-      var keep = Math.max(0, accEndAbs - outPos);
-      accL.fill(0, keep);
-      accR.fill(0, keep);
-    };
-    return node;
-  };
+  } catch (e) {}
   return true;
 }
 function guestSetRate(opts) {
@@ -498,7 +430,7 @@ function guestSetMuted(on) {
   }
   return true;
 }
-function guestApplyAudio(st) {
+async function guestApplyAudio(st) {
   window.__lunarSettings = st;
   var v = document.querySelector('video');
   if (!v) return false;
@@ -530,18 +462,19 @@ function guestApplyAudio(st) {
       var bypass = ac.createGain();
       var shiftGain = ac.createGain();
       shiftGain.gain.value = 0;
-      var shifter = null;
-      try { if (window.__lunarMakePitchShifter) shifter = window.__lunarMakePitchShifter(ac, 1); } catch (e) { shifter = null; }
       src.connect(bypass);
       bypass.connect(pre);
-      if (shifter) { src.connect(shifter); shifter.connect(shiftGain); shiftGain.connect(pre); }
       var node = pre;
       bands.forEach(function (b) { node.connect(b); node = b; });
       node.connect(comp);
       comp.connect(vol);
       vol.connect(ac.destination);
       comp.connect(an);
-      window.__lunarGraph = { ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an, bypass: bypass, shiftGain: shiftGain, shifter: shifter, _pitchWired: !!shifter };
+      window.__lunarGraph = {
+        ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an,
+        bypass: bypass, shiftGain: shiftGain, shifter: null,
+        _pitchWired: false, _shifterPromise: null, _pitchStopTimer: null
+      };
       if (!window.__lunarSilenceTimer) {
         window.__lunarSilenceTimer = setInterval(function () {
           var s2 = window.__lunarSettings || {};
@@ -573,26 +506,68 @@ function guestApplyAudio(st) {
     } catch (e) { return false; }
   }
   var g = window.__lunarGraph;
-  var now = g.ac.currentTime;
-  if (!g._pitchWired && window.__lunarMakePitchShifter) {
-    try {
-      var sh2 = window.__lunarMakePitchShifter(g.ac, 1);
-      var bp2 = g.ac.createGain();
-      var sg2 = g.ac.createGain();
-      sg2.gain.value = 0;
-      g.src.disconnect();
-      g.src.connect(bp2); bp2.connect(g.pre);
-      g.src.connect(sh2); sh2.connect(sg2); sg2.connect(g.pre);
-      g.bypass = bp2; g.shiftGain = sg2; g.shifter = sh2;
-      g._pitchWired = true;
-    } catch (e) {}
+  if (g.ac.state === 'suspended') { g.ac.resume().catch(function () {}); }
+  var pitchSemis = Math.max(-12, Math.min(12, Math.round(Number(st.pitchSemitones) || 0)));
+  if (pitchSemis !== 0) {
+    if (g._pitchStopTimer) { clearTimeout(g._pitchStopTimer); g._pitchStopTimer = null; }
+    if (!g.shifter) {
+      if (!g._shifterPromise && typeof window.SignalsmithStretch === 'function') {
+        g._shifterPromise = window.SignalsmithStretch(g.ac, {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2]
+        }).then(function (node) {
+          if (!g._pitchWired) {
+            g.src.connect(node);
+            node.connect(g.shiftGain);
+            g.shiftGain.connect(g.pre);
+            g._pitchWired = true;
+          }
+          g.shifter = node;
+          return node;
+        }).catch(function (err) {
+          console.warn('[lunar] pitch shifter init failed:', err && err.message ? err.message : err);
+          g._shifterPromise = null;
+          return null;
+        });
+      }
+      if (g._shifterPromise) {
+        try { await g._shifterPromise; } catch (e) {}
+      }
+    }
+    var useShift = pitchSemis !== 0 && !!g.shifter;
+    if (useShift) {
+      try {
+        await g.shifter.schedule({
+          active: true,
+          semitones: pitchSemis,
+          tonalityHz: 8000,
+          formantCompensation: !!st.pitchPreserveFormant,
+          formantSemitones: 0,
+          formantBaseHz: 0
+        });
+      } catch (e) {}
+    }
+    var nowShift = g.ac.currentTime;
+    if (g.bypass) g.bypass.gain.setTargetAtTime(useShift ? 0 : 1, nowShift, 0.03);
+    if (g.shiftGain) g.shiftGain.gain.setTargetAtTime(useShift ? 1 : 0, nowShift, 0.03);
+  } else {
+    var nowBypass = g.ac.currentTime;
+    if (g.bypass) g.bypass.gain.setTargetAtTime(1, nowBypass, 0.03);
+    if (g.shiftGain) g.shiftGain.gain.setTargetAtTime(0, nowBypass, 0.03);
+    if (g.shifter && !g._pitchStopTimer) {
+      g._pitchStopTimer = setTimeout(function () {
+        g._pitchStopTimer = null;
+        try {
+          if (window.__lunarGraph && window.__lunarGraph.shifter) {
+            var curSemis = Math.round(Number((window.__lunarSettings || {}).pitchSemitones) || 0);
+            if (curSemis === 0) window.__lunarGraph.shifter.schedule({ active: false }).catch(function () {});
+          }
+        } catch (e) {}
+      }, 180);
+    }
   }
-  var pitchSemis = Math.round(Number(st.pitchSemitones) || 0);
-  var pitchRatio = Math.pow(2, pitchSemis / 12);
-  if (g.shifter && g.shifter.__setRatio) { try { g.shifter.__setRatio(pitchRatio); } catch (e) {} }
-  var useShift = pitchSemis !== 0 && !!g.shifter;
-  if (g.bypass) g.bypass.gain.setTargetAtTime(useShift ? 0 : 1, now, 0.03);
-  if (g.shiftGain) g.shiftGain.gain.setTargetAtTime(useShift ? 1 : 0, now, 0.03);
+  var now = g.ac.currentTime;
   g.bands.forEach(function (b, i) {
     var gainDb = st.eqEnabled ? (st.eqGains && st.eqGains[i] ? st.eqGains[i] : 0) : 0;
     b.gain.setTargetAtTime(gainDb, now, 0.05);
@@ -715,6 +690,27 @@ function runInGuest(guest, fn, arg) {
     : `(${fn.toString()})(${JSON.stringify(arg)})`;
   return guest.webContents.executeJavaScript(code, true).catch(() => null);
 }
+let signalsmithBundleCache = null;
+function loadSignalsmithBundle() {
+  if (signalsmithBundleCache !== null) return signalsmithBundleCache;
+  const bundlePath = path.join(__dirname, 'node_modules/signalsmith-stretch/SignalsmithStretch.js');
+  signalsmithBundleCache = fs.readFileSync(bundlePath, 'utf8');
+  return signalsmithBundleCache;
+}
+async function ensureGuestPitchShifter(guestWin) {
+  if (!guestWin || !guestWin.webContents || guestWin.webContents.isDestroyed()) return false;
+  try {
+    const already = await guestWin.webContents.executeJavaScript('typeof window.SignalsmithStretch === "function"', true).catch(() => false);
+    if (already) return true;
+    await runInGuest(guestWin, guestInstallTrustedWorkletShim);
+    const src = loadSignalsmithBundle();
+    await guestWin.webContents.executeJavaScript(`${src}\nwindow.SignalsmithStretch = SignalsmithStretch; true;`, true);
+    return true;
+  } catch (err) {
+    console.warn('[lunar] failed to inject SignalsmithStretch:', err && err.message ? err.message : err);
+    return false;
+  }
+}
 function safeSend(channel, ...args) {
   if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
     win.webContents.send(channel, ...args);
@@ -767,6 +763,42 @@ function setMode(next) {
   safeSend('mode-changed', mode);
 }
 
+let adblockHeadersHandler = null;
+function patchMusicCspHeaders(details, responseHeaders) {
+  if (details.resourceType !== 'mainFrame') return null;
+  if (!/^https:\/\/music\.youtube\.com(\/|$)/.test(details.url || '')) return null;
+  const srcHeaders = responseHeaders || details.responseHeaders;
+  if (!srcHeaders) return null;
+  const cloned = { ...srcHeaders };
+  let modified = false;
+  for (const [name, values] of Object.entries(cloned)) {
+    if (name.toLowerCase() !== 'content-security-policy' || !Array.isArray(values)) continue;
+    cloned[name] = values.map((policy) => {
+      if (!/\bscript-src\b/.test(policy)) return policy;
+      modified = true;
+      return policy.replace(/\bscript-src\b([^;]*)/g, (_m, body) => {
+        let next = body;
+        if (!/\bblob:/.test(next)) next += ' blob:';
+        if (!/'wasm-unsafe-eval'/.test(next) && !/'unsafe-eval'/.test(next)) next += " 'wasm-unsafe-eval'";
+        return `script-src${next}`;
+      });
+    });
+  }
+  return modified ? cloned : null;
+}
+function installSessionHeadersHandler(sess) {
+  sess.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (details, callback) => {
+    const finish = (res) => {
+      const baseHeaders = (res && res.responseHeaders) || details.responseHeaders;
+      const patched = patchMusicCspHeaders(details, baseHeaders);
+      if (patched) callback({ ...(res || {}), responseHeaders: patched });
+      else callback(res || {});
+    };
+    if (adblockHeadersHandler) adblockHeadersHandler(details, finish);
+    else finish({});
+  });
+}
+
 async function applyAdblock(sess) {
   try {
     const { ElectronBlocker } = require('@ghostery/adblocker-electron');
@@ -778,6 +810,8 @@ async function applyAdblock(sess) {
       write: fsp.writeFile
     });
     blocker.enableBlockingInSession(sess);
+    adblockHeadersHandler = (details, cb) => blocker.onHeadersReceived(details, cb);
+    installSessionHeadersHandler(sess);
     console.log('[lunar] adblock enabled');
   } catch (err) {
     console.warn('[lunar] adblock unavailable, continuing without it:', err.message);
@@ -966,6 +1000,7 @@ function createWindow() {
 
   let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
+  installSessionHeadersHandler(sess);
   applyAdblock(sess);
 
   guest = new WebContentsView({
@@ -1299,7 +1334,7 @@ async function applyPlaybackRate() {
   // Pitch is handled by our WebAudio shifter on the output side; the
   // guest player itself runs at tempo only (pitch preserved by the
   // element, shifted by the graph), so speed does not change.
-  await runInGuest(guest, guestDefinePitchShifter).catch(() => true);
+  if (semis !== 0) await ensureGuestPitchShifter(guest);
   await runInGuest(guest, guestApplyAudio, loadSettings());
   return runInGuest(guest, guestSetRate, { rate: tempo, preservePitch: true });
 }
@@ -1481,7 +1516,7 @@ const SETTINGS_DEFAULTS = {
   toastEnabled: true, startView: 'home', playbackEngine: 'guest',
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
-  showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, mediaKeys: false, lyricsFontSize: 15,
+  showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, pitchPreserveFormant: false, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
   discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0, vizColorMode: 'accent', vizCustomColor: '#c05f8e', vizStyle: 'bars', vizPreset: 'standard', showUnofficialNote: true, showAmbientClock: true, showMoonPhase: false, sidebarPlaylistsCollapsed: false
 };
@@ -2837,6 +2872,7 @@ ipcMain.handle('set-settings', async (_e, patch) => {
     await runInGuest(guest, guestSetVisualizer, patch.visualizer === true);
   }
   if (guestReady()) {
+    if (Number(next.pitchSemitones)) await ensureGuestPitchShifter(guest);
     await runInGuest(guest, guestApplyAudio, next);
     if (patch && patch.recordYtmHistory !== undefined) {
       await runInGuest(guest, guestInstallStatsGuard);

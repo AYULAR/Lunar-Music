@@ -1595,9 +1595,25 @@ function openPitchModal() {
     presets.appendChild(b);
   }
   els.modalBody.appendChild(presets);
+  const formantRow = document.createElement('label');
+  formantRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;margin:12px 0 6px;font-size:13px;color:var(--fg);cursor:pointer;';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = Boolean(currentSettings && currentSettings.pitchPreserveFormant);
+  cb.style.accentColor = 'var(--accent)';
+  const cbLabel = document.createElement('span');
+  cbLabel.textContent = '声質を保つ（フォルマント補正）';
+  cb.addEventListener('change', () => {
+    const enabled = cb.checked;
+    mergeSettings({ pitchPreserveFormant: enabled });
+    window.lunar.setSettings({ pitchPreserveFormant: enabled }).then((st) => { mergeSettings(st); }).catch(() => {});
+    status.textContent = enabled ? 'フォルマント補正を有効にしました' : 'フォルマント補正を無効にしました';
+  });
+  formantRow.append(cb, cbLabel);
+  els.modalBody.appendChild(formantRow);
   const note = document.createElement('p');
   note.className = 'modal-status';
-  note.textContent = 'わずかに遅延や質感の変化が生じる場合があります。';
+  note.textContent = '音質を保ちながらリアルタイムでキーを変更します。ボーカルの声質変化を抑えたい場合はフォルマント補正をオンにしてください。';
   els.modalBody.appendChild(note);
   const actions = actionRow(els.modalBody);
   modalButton(actions, '閉じる', 'primary', () => closeModal());
