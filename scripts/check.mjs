@@ -16,6 +16,7 @@ const targets = [
   ...listJs(path.join('src', 'main')),
   ...listJs(path.join('renderer', 'modules')),
   'renderer/renderer.js',
+  'scripts/smoke-cdp.mjs',
   'tools/lunarctl.mjs'
 ];
 

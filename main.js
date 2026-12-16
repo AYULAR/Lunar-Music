@@ -94,6 +94,8 @@ const {
 const { createQueueManager } = require('./src/main/queue');
 const { createDiscordClient } = require('./src/main/discord');
 const { apiRepeatModeOf, createApiServer } = require('./src/main/api-server');
+const { createTtlCache } = require('./src/main/cache');
+const { parseLrc } = require('./src/main/lyrics');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
 const headersCtrl = createSessionHeadersController();
@@ -757,37 +759,9 @@ async function getAuthedInnertube() {
   })().catch((err) => { authYtPromise = null; throw err; });
   return authYtPromise;
 }
-const apiCache = new Map();
-function pruneApiCache(now = Date.now()) {
-  for (const [k, v] of apiCache) {
-    if (!v.promise && v.ttl && now - v.at >= v.ttl) apiCache.delete(k);
-  }
-  while (apiCache.size > 200) {
-    const oldest = apiCache.keys().next().value;
-    if (oldest === undefined) break;
-    apiCache.delete(oldest);
-  }
-}
-async function cached(key, ttlMs, factory) {
-  const now = Date.now();
-  const hit = apiCache.get(key);
-  if (hit && now - hit.at < ttlMs) {
-    if (hit.promise) return hit.promise;
-    if (hit.value !== undefined) return hit.value;
-  }
-  pruneApiCache(now);
-  const promise = (async () => factory())();
-  apiCache.set(key, { at: now, ttl: ttlMs, promise });
-  try {
-    const value = await promise;
-    apiCache.set(key, { at: Date.now(), ttl: ttlMs, value });
-    pruneApiCache();
-    return value;
-  } catch (err) {
-    apiCache.delete(key);
-    throw err;
-  }
-}
+const cache = createTtlCache({ maxEntries: 200 });
+const apiCache = cache.map;
+const cached = cache.cached;
 
 async function getBestInnertube() {
   try {
@@ -1857,23 +1831,6 @@ async function maybeSendNextUp() {
   }
 }
 
-function parseLrc(lrc) {
-  const out = [];
-  const re = /\[(\d+):(\d{2})(?:\.(\d{1,3}))?\]/g;
-  for (const rawLine of String(lrc || '').split('\n')) {
-    const times = [];
-    let m;
-    re.lastIndex = 0;
-    while ((m = re.exec(rawLine)) !== null) {
-      const frac = m[3] ? Number(m[3].padEnd(3, '0')) / 1000 : 0;
-      times.push((Number(m[1]) * 60) + Number(m[2]) + frac);
-    }
-    const text = rawLine.replace(re, '').trim();
-    for (const t of times) out.push({ t, text });
-  }
-  out.sort((a, b) => a.t - b.t);
-  return out;
-}
 ipcMain.handle('get-lyrics', (_e, videoId, title, artist, durationSec) => withYt(async (yt) => {
   return cached(`lyrics:${videoId}`, 600000, async () => {
     let lines = [];
