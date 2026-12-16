@@ -10,6 +10,7 @@ const els = {
   playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'), sleepBtnLabel: $('sleepBtnLabel'),
   nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
+  shareBtn: $('shareBtn'), abLoopBtn: $('abLoopBtn'), abLoopLabel: $('abLoopLabel'), keySettingsBtn: $('keySettingsBtn'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
   playerView: $('playerView'), playerDetails: $('playerDetails'),
@@ -592,11 +593,27 @@ function setBlurArtwork(url) {
   activeBlur = next;
 }
 
+let abLoop = null;
 function updateSeekFill(pct) {
-  els.seek.style.setProperty(
-    '--seek-fill',
-    `linear-gradient(90deg, var(--accent) ${pct}%, rgba(255,255,255,.16) ${pct}%)`
-  );
+  let bg;
+  if (abLoop && duration > 0) {
+    const aPct = Math.min(100, Math.max(0, (abLoop.a / duration) * 100));
+    const bPct = abLoop.b != null ? Math.min(100, Math.max(0, (abLoop.b / duration) * 100)) : 100;
+    const clampPct = Math.min(100, Math.max(0, pct));
+    const pts = [...new Set([0, 100, clampPct, aPct, bPct])].sort((x, y) => x - y);
+    const stops = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const from = pts[i], to = pts[i + 1];
+      const mid = (from + to) / 2;
+      const color = mid <= clampPct ? 'var(--accent)'
+        : (mid >= aPct && mid <= bPct ? 'rgba(var(--accent-rgb),.45)' : 'rgba(255,255,255,.16)');
+      stops.push(`${color} ${from}% ${to}%`);
+    }
+    bg = `linear-gradient(90deg, ${stops.join(', ')})`;
+  } else {
+    bg = `linear-gradient(90deg, var(--accent) ${pct}%, rgba(255,255,255,.16) ${pct}%)`;
+  }
+  els.seek.style.setProperty('--seek-fill', bg);
 }
 
 /* ---------------- view navigation ---------------- */
@@ -840,6 +857,7 @@ function hiResThumb(url, size = 1200) {
 }
 function optimisticPlay(item) {
   if (!item || !item.id) return;
+  clearABLoop();
   pendingOptimisticId = item.id;
   pendingOptimisticKind = item.kind || 'song';
   currentTrackKind = pendingOptimisticKind;
@@ -1006,8 +1024,8 @@ function openContextMenu(item, anchor, pos) {
       : item.kind === 'playlist'
         ? `https://music.youtube.com/playlist?list=${item.id}`
         : `https://music.youtube.com/channel/${item.id}`;
-    try { await navigator.clipboard.writeText(url); } catch { /* clipboard unavailable */ }
-    setDownloadStatus('リンクをコピーしました', { autoClear: true });
+    const copied = await copyTextToClipboard(url);
+    setDownloadStatus(copied ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: copied });
   });
   if (pos) {
     const mh = menu.offsetHeight || 240;
@@ -1036,7 +1054,7 @@ function openModal(title) {
   els.modalBody.textContent = '';
   els.modalOverlay.hidden = false;
 }
-function closeModal() { els.modalOverlay.hidden = true; }
+function closeModal() { capturingKeyAction = null; els.modalOverlay.hidden = true; }
 els.modalClose.addEventListener('click', closeModal);
 els.modalOverlay.addEventListener('click', (e) => { if (e.target === els.modalOverlay) closeModal(); });
 function modalStatus(parent, text) {
@@ -1319,22 +1337,55 @@ function openPlaylistManageModal() {
     }
   });
 }
+const KEY_ACTIONS = [
+  { id: 'toggle', label: '再生／一時停止', defaults: ['Space', 'k'] },
+  { id: 'seekBack', label: '5秒戻る', defaults: ['j'] },
+  { id: 'seekForward', label: '5秒進む', defaults: ['l'] },
+  { id: 'mute', label: 'ミュート切替', defaults: ['m'] },
+  { id: 'next', label: '次の曲', defaults: ['n'] },
+  { id: 'prev', label: '前の曲', defaults: ['p'] },
+  { id: 'queue', label: 'キューを開く', defaults: ['q'] },
+  { id: 'expanded', label: '拡大プレイヤー切替', defaults: ['f'] },
+  { id: 'theater', label: 'シアターモード切替', defaults: ['t'] },
+  { id: 'abLoop', label: 'A-Bリピート切替', defaults: [] },
+  { id: 'share', label: 'リンクをコピー', defaults: [] },
+  { id: 'search', label: '検索にフォーカス', defaults: ['/'] },
+  { id: 'shortcuts', label: 'ショートカット一覧', defaults: ['?'] }
+];
+let keyBindings = {};
+function bindingFor(id) {
+  const action = KEY_ACTIONS.find((a) => a.id === id);
+  const bound = keyBindings && keyBindings[id];
+  if (Array.isArray(bound) && bound.length) return bound.slice();
+  return action ? action.defaults.slice() : [];
+}
+function displayKey(desc) {
+  if (!desc) return '';
+  if (desc.length === 1) return desc.toUpperCase();
+  return desc;
+}
+function keyDescriptor(e) {
+  if (!e || !e.key) return null;
+  if (e.key === ' ') return 'Space';
+  if (e.key === 'Escape') return 'Escape';
+  if (e.key.length === 1) return e.key.toLowerCase();
+  if (['Control', 'Shift', 'Alt', 'Meta', 'CapsLock', 'Tab'].includes(e.key)) return null;
+  return e.key;
+}
+function applyKeyBindings(bindings) {
+  keyBindings = (bindings && typeof bindings === 'object') ? bindings : {};
+}
 function openShortcutsModal() {
   openModal('キーボードショートカット');
-  const rows = [
-    ['再生／一時停止', '<kbd>Space</kbd><kbd>K</kbd>'],
-    ['5秒戻る／進む', '<kbd>J</kbd><kbd>L</kbd>'],
-    ['ミュート切替', '<kbd>M</kbd>'],
-    ['次の曲／前の曲', '<kbd>N</kbd><kbd>P</kbd>'],
-    ['キューを開く', '<kbd>Q</kbd>'],
-    ['シアターモード切替', '<kbd>T</kbd>'],
-    ['拡大プレイヤー切替', '<kbd>F</kbd>'],
-    ['検索にフォーカス', '<kbd>/</kbd><kbd>Ctrl/⌘ K</kbd>'],
-    ['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>'],
-    ['マウスサイドボタン', '戻る／進む'],
-    ['閉じる', '<kbd>Esc</kbd>'],
-    ['この一覧', '<kbd>?</kbd>']
-  ];
+  const rows = KEY_ACTIONS.map((a) => {
+    const binds = bindingFor(a.id);
+    const keys = binds.length ? binds.map((d) => `<kbd>${displayKey(d)}</kbd>`).join('') : '—（未設定）';
+    return [a.label, keys];
+  });
+  rows.push(['検索にフォーカス（固定）', '<kbd>Ctrl/⌘ K</kbd>']);
+  rows.push(['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>']);
+  rows.push(['マウスサイドボタン', '戻る／進む']);
+  rows.push(['閉じる', '<kbd>Esc</kbd>']);
   const table = document.createElement('table');
   table.className = 'shortcut-table';
   for (const [label, keys] of rows) {
@@ -1348,8 +1399,116 @@ function openShortcutsModal() {
   }
   els.modalBody.appendChild(table);
   const actions = actionRow(els.modalBody);
+  modalButton(actions, 'キーを変更する', '', () => openKeySettingsModal());
   modalButton(actions, '閉じる', 'primary', () => closeModal());
 }
+let capturingKeyAction = null;
+let keySettingsStatusEl = null;
+let keySettingsRenderRows = null;
+function setKeySettingsStatus(text, isError) {
+  if (!keySettingsStatusEl) return;
+  keySettingsStatusEl.textContent = text || '';
+  keySettingsStatusEl.classList.toggle('error', !!isError);
+}
+function openKeySettingsModal() {
+  openModal('キー設定');
+  const status = modalStatus(els.modalBody, '「変更」を押してキーを押すと、そのキーに割り当てます。');
+  keySettingsStatusEl = status;
+  const note = document.createElement('p');
+  note.className = 'modal-status';
+  note.textContent = 'Esc（閉じる）・Alt+←→（戻る／進む）・Ctrl/⌘+K（検索）は固定です。';
+  els.modalBody.appendChild(note);
+  const list = document.createElement('div');
+  els.modalBody.appendChild(list);
+  const renderRows = () => {
+    list.textContent = '';
+    for (const action of KEY_ACTIONS) {
+      const row = document.createElement('div');
+      row.className = 'keybind-row' + (capturingKeyAction === action.id ? ' capturing' : '');
+      const lab = document.createElement('span');
+      lab.className = 'kb-label';
+      lab.textContent = action.label;
+      const keys = document.createElement('span');
+      keys.className = 'kb-keys';
+      const binds = bindingFor(action.id);
+      if (binds.length) {
+        for (const d of binds) {
+          const k = document.createElement('kbd');
+          k.textContent = displayKey(d);
+          keys.appendChild(k);
+        }
+      } else {
+        const s = document.createElement('span');
+        s.className = 'modal-status';
+        s.textContent = '未設定';
+        keys.appendChild(s);
+      }
+      const changeBtn = document.createElement('button');
+      changeBtn.type = 'button';
+      changeBtn.className = 'chip' + (capturingKeyAction === action.id ? ' active' : '');
+      changeBtn.textContent = capturingKeyAction === action.id ? 'キー入力待ち…' : '変更';
+      changeBtn.addEventListener('click', () => {
+        capturingKeyAction = capturingKeyAction === action.id ? null : action.id;
+        setKeySettingsStatus(capturingKeyAction ? `${action.label}: キーを押してください（Escでキャンセル）` : '');
+        renderRows();
+      });
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'chip';
+      resetBtn.textContent = '初期';
+      resetBtn.title = 'デフォルトに戻す';
+      resetBtn.addEventListener('click', () => {
+        if (capturingKeyAction === action.id) capturingKeyAction = null;
+        keyBindings[action.id] = action.defaults.slice();
+        window.lunar.setSettings({ keyBindings: { ...keyBindings } }).catch(() => {});
+        setKeySettingsStatus(`${action.label} をデフォルトに戻しました`);
+        renderRows();
+      });
+      row.append(lab, keys, changeBtn, resetBtn);
+      list.appendChild(row);
+    }
+  };
+  keySettingsRenderRows = renderRows;
+  renderRows();
+  const actions = actionRow(els.modalBody);
+  modalButton(actions, 'すべてデフォルトに戻す', '', () => {
+    capturingKeyAction = null;
+    keyBindings = {};
+    window.lunar.setSettings({ keyBindings: {} }).catch(() => {});
+    setKeySettingsStatus('すべてのキーをデフォルトに戻しました');
+    renderRows();
+  });
+  modalButton(actions, '閉じる', 'primary', () => closeModal());
+}
+window.addEventListener('keydown', (e) => {
+  if (!capturingKeyAction) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    capturingKeyAction = null;
+    setKeySettingsStatus('キャンセルしました');
+    if (keySettingsRenderRows) keySettingsRenderRows();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) {
+    setKeySettingsStatus('修飾キーとFキーは割り当てられません', true);
+    return;
+  }
+  const desc = keyDescriptor(e);
+  if (!desc || desc === 'Escape') return;
+  const actionId = capturingKeyAction;
+  const conflict = KEY_ACTIONS.find((a) => a.id !== actionId && bindingFor(a.id).includes(desc));
+  capturingKeyAction = null;
+  if (conflict) {
+    setKeySettingsStatus(`「${displayKey(desc)}」は「${conflict.label}」で使われています`, true);
+  } else {
+    keyBindings[actionId] = [desc];
+    window.lunar.setSettings({ keyBindings: { ...keyBindings } }).catch(() => {});
+    const action = KEY_ACTIONS.find((a) => a.id === actionId);
+    setKeySettingsStatus(`${action.label} に ${displayKey(desc)} を割り当てました`);
+  }
+  if (keySettingsRenderRows) keySettingsRenderRows();
+}, true);
 els.pageManageBtn.addEventListener('click', () => openPlaylistManageModal());
 els.pageSaveBtn.addEventListener('click', () => {
   if (currentNav && currentNav.kind === 'playlist') {
@@ -2960,6 +3119,7 @@ window.lunar.onState((s) => {
   if (s.videoId && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
+    if (abLoop) clearABLoop();
     if (panelType === 'queue') {
       queueScrollToCurrentPending = true;
       renderQueuePanelContent();
@@ -3101,7 +3261,7 @@ window.lunar.getSettings().then((st) => {
   if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   if (st) applyTheme(st.theme);
   if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); }
+  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); }
   if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
 }).catch(() => {});
 
@@ -3230,24 +3390,31 @@ window.addEventListener('keydown', (e) => {
   }
   const t = e.target;
   if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
-  const k = e.key.toLowerCase();
-  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); }
-  else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); }
-  else if (e.key === ' ') {
-    if (t && t.tagName === 'BUTTON') return;
-    e.preventDefault();
-    optimisticToggle();
-  } else if (k === 'k') optimisticToggle();
-  else if (k === 'j') window.lunar.seek(Math.max(0, currentTimeSec - 5));
-  else if (k === 'l') window.lunar.seek(currentTimeSec + 5);
-  else if (k === 'm') window.lunar.mute();
-  else if (k === 'n') playNextAction();
-  else if (k === 'p') prevAction();
-  else if (k === 'q') openQueuePanel();
-  else if (k === 'f') toggleExpanded();
-  else if (k === 't') toggleTheater();
-  else if (e.key === '?') openShortcutsModal();
-  else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); }
+  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); return; }
+  if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); return; }
+  const desc = keyDescriptor(e);
+  if (!desc || desc === 'Escape') return;
+  const action = KEY_ACTIONS.find((a) => bindingFor(a.id).includes(desc));
+  if (!action) return;
+  switch (action.id) {
+    case 'toggle':
+      if (desc === 'Space' && t && t.tagName === 'BUTTON') return;
+      if (desc === 'Space') e.preventDefault();
+      optimisticToggle();
+      break;
+    case 'seekBack': window.lunar.seek(Math.max(0, currentTimeSec - 5)); break;
+    case 'seekForward': window.lunar.seek(currentTimeSec + 5); break;
+    case 'mute': window.lunar.mute(); break;
+    case 'next': playNextAction(); break;
+    case 'prev': prevAction(); break;
+    case 'queue': openQueuePanel(); break;
+    case 'expanded': toggleExpanded(); break;
+    case 'theater': toggleTheater(); break;
+    case 'abLoop': onABLoopClicked(); break;
+    case 'share': copyCurrentLink(); break;
+    case 'search': e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); break;
+    case 'shortcuts': openShortcutsModal(); break;
+  }
 });
 els.artist.addEventListener('click', async () => {
   if (currentArtistId) {
@@ -3444,7 +3611,11 @@ els.seek.addEventListener('input', () => {
   updateSeekFill(pct);
 });
 els.seek.addEventListener('change', () => {
-  window.lunar.seek((els.seek.value / 1000) * duration);
+  const target = (els.seek.value / 1000) * duration;
+  if (abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
+    clearABLoop('シークしたためA-Bリピートを解除しました');
+  }
+  window.lunar.seek(target);
   seeking = false;
 });
 els.modeBtn.addEventListener('click', () => {
@@ -3459,10 +3630,84 @@ els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
 }, { kind: 'settings' }));
 els.queueBtn.addEventListener('click', () => openQueuePanel());
 els.theaterBtn.addEventListener('click', () => toggleTheater());
+els.shareBtn.addEventListener('click', () => copyCurrentLink());
+els.abLoopBtn.addEventListener('click', () => onABLoopClicked());
+els.keySettingsBtn.addEventListener('click', () => openKeySettingsModal());
 els.lyricsBtn.addEventListener('click', () => openLyricsPanel());
 els.sidePanelClose.addEventListener('click', closeSidePanel);
 els.sidePanelBody.addEventListener('wheel', () => { lyricsManualAt = Date.now(); }, { passive: true });
 
+async function copyTextToClipboard(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  }
+}
+async function copyCurrentLink() {
+  if (!currentVideoId) { setDownloadStatus('曲を選んでください'); return; }
+  const url = `https://music.youtube.com/watch?v=${currentVideoId}`;
+  const ok = await copyTextToClipboard(url);
+  setDownloadStatus(ok ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: ok });
+}
+function refreshABBtn() {
+  const b = els.abLoopBtn;
+  const label = els.abLoopLabel;
+  if (!b) return;
+  if (!abLoop) {
+    if (label) { label.textContent = ''; label.hidden = true; }
+    b.classList.remove('on');
+    b.title = 'A-Bリピート';
+    return;
+  }
+  b.classList.add('on');
+  if (abLoop.b == null) {
+    if (label) { label.textContent = `A ${fmt(abLoop.a)}`; label.hidden = false; }
+    b.title = `A-Bリピート: A=${fmt(abLoop.a)}（もう一度押してBを設定）`;
+  } else {
+    if (label) { label.textContent = `${fmt(abLoop.a)}–${fmt(abLoop.b)}`; label.hidden = false; }
+    b.title = `A-Bリピート: ${fmt(abLoop.a)}–${fmt(abLoop.b)}（クリックで解除）`;
+  }
+}
+function clearABLoop(reason) {
+  if (!abLoop) return;
+  abLoop = null;
+  window.lunar.setABLoop(null).catch(() => {});
+  refreshABBtn();
+  updateSeekFill(duration > 0 ? (currentTimeSec / duration) * 100 : 0);
+  if (reason) setDownloadStatus(reason, { autoClear: true });
+}
+function onABLoopClicked() {
+  if (!currentVideoId) { setDownloadStatus('曲を選んでください'); return; }
+  const now = currentTimeSec || 0;
+  if (!abLoop) {
+    abLoop = { a: now, b: null };
+    refreshABBtn();
+    updateSeekFill(duration > 0 ? (now / duration) * 100 : 0);
+    setDownloadStatus(`Aを設定しました: ${fmt(now)}（もう一度押してBを設定）`, { autoClear: true });
+    return;
+  }
+  if (abLoop.b == null) {
+    if (now < abLoop.a + 0.5) {
+      setDownloadStatus('BはAより後に設定してください', { autoClear: true });
+      return;
+    }
+    abLoop.b = now;
+    window.lunar.setABLoop({ a: abLoop.a, b: abLoop.b }).catch(() => {});
+    refreshABBtn();
+    updateSeekFill(duration > 0 ? (now / duration) * 100 : 0);
+    setDownloadStatus(`A-Bリピート: ${fmt(abLoop.a)}–${fmt(abLoop.b)}`, { autoClear: true });
+    return;
+  }
+  clearABLoop('A-Bリピートを解除しました');
+}
 let downloadStatusTimer = null;
 function setDownloadStatus(text, { autoClear = false } = {}) {
   const st = els.downloadStatus;
@@ -3509,7 +3754,7 @@ else if (startView === 'queue') {
     if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
     if (st) applyTheme(st.theme);
     if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); }
+    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); }
     if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
     if (!st || st.startView !== 'player') els.homeBtn.click();
   }).catch(() => els.homeBtn.click());

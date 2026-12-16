@@ -372,6 +372,20 @@ function guestSetSpeed(rate) {
   if (v && isFinite(rate)) { try { v.playbackRate = rate; } catch (e) {} }
   return true;
 }
+function guestSetABLoop(range) {
+  window.__lunarAB = range || null;
+  if (range && !window.__lunarABTimer) {
+    window.__lunarABTimer = setInterval(function () {
+      var ab = window.__lunarAB;
+      if (!ab) return;
+      var v = document.querySelector('video');
+      if (!v || v.paused || v.ended) return;
+      if (v.currentTime >= ab.b) { try { v.currentTime = ab.a; } catch (e) {} }
+    }, 120);
+  }
+  if (!range && window.__lunarABTimer) { clearInterval(window.__lunarABTimer); window.__lunarABTimer = null; }
+  return true;
+}
 function guestMute() {
   var v = document.querySelector('video');
   if (!v) return true;
@@ -1085,6 +1099,21 @@ function playerRepeatClick() {
     .then((r) => new Promise((res) => setTimeout(res, 250))
       .then(() => pushStateNow()).then(() => r));
 }
+function playerSetABLoop(range) {
+  const valid = range && isFinite(range.a) && isFinite(range.b) && Number(range.b) > Number(range.a);
+  if (useMpv()) {
+    if (valid) {
+      mpvSend(['set_property', 'ab-loop-a', Number(range.a)]);
+      mpvSend(['set_property', 'ab-loop-b', Number(range.b)]);
+    } else {
+      mpvSend(['set_property', 'ab-loop-a', 'no']);
+      mpvSend(['set_property', 'ab-loop-b', 'no']);
+    }
+    return true;
+  }
+  if (!guestReady()) return false;
+  return runInGuest(guest, guestSetABLoop, valid ? { a: Number(range.a), b: Number(range.b) } : null);
+}
 async function playerLikeToggle() {
   if (useMpv()) {
     try {
@@ -1100,6 +1129,7 @@ async function playerLikeToggle() {
 }
 ipcMain.handle('player:shuffle', () => playerShuffleToggle());
 ipcMain.handle('player:repeat', () => playerRepeatClick());
+ipcMain.handle('player:ab-loop', (_e, range) => playerSetABLoop(range));
 ipcMain.handle('player:like', () => playerLikeToggle());
 ipcMain.handle('player:speed', (_e, rate) => {
   if (useMpv()) { mpvSend(['set_property', 'speed', Number(rate) || 1]); return true; }
