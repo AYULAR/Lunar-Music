@@ -4,15 +4,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const mainDir = path.join(root, 'src', 'main');
-const mainFiles = fs.existsSync(mainDir)
-  ? fs.readdirSync(mainDir).filter((f) => f.endsWith('.js')).sort().map((f) => path.join('src', 'main', f))
-  : [];
+function listJs(relDir) {
+  const dir = path.join(root, relDir);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(relDir, f));
+}
 
 const targets = [
   'main.js',
   'preload.js',
-  ...mainFiles,
+  ...listJs(path.join('src', 'main')),
+  ...listJs(path.join('renderer', 'modules')),
   'renderer/renderer.js',
   'tools/lunarctl.mjs'
 ];

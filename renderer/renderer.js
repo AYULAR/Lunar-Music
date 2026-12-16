@@ -1,3 +1,17 @@
+import {
+  pageScrollKey, fmt, fmtSpeed, fmtSemis, barePlId,
+  hiResThumb, ytimgDowngrade, parseHexRgb, greeting
+} from './modules/utils.js';
+import {
+  KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor
+} from './modules/keybindings.js';
+import {
+  makeStars, startAmbientClock, updateLunarPhase
+} from './modules/ambient.js';
+import { createModalController } from './modules/modal.js';
+import { createVisualizer } from './modules/visualizer.js';
+import { renderSettingsPage as renderSettingsPageView } from './modules/settings-page.js';
+
 const $ = (id) => document.getElementById(id);
 const els = {
   title: $('trackTitle'), titleInner: $('trackTitleInner'), artist: $('trackArtist'), album: $('trackAlbum'),
@@ -69,7 +83,6 @@ let savedSearchScroll = 0;
 let savedSearchQuery = '';
 let navSeq = 0;
 let panelSeq = 0;
-let modalSeq = 0;
 let pendingOptimisticId = '';
 let pendingOptimisticAt = 0;
 let settingsSaveTimer = null;
@@ -80,34 +93,21 @@ function mergeSettings(next) {
   else currentSettings = { ...next };
   return currentSettings;
 }
-function pageScrollKey(nav) {
-  if (!nav || nav.type !== 'page') return '';
-  return `${nav.kind || ''}:${nav.id || ''}`;
-}
-
-function fmt(sec) {
-  if (!isFinite(sec) || sec < 0) sec = 0;
-  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+function saveSettingsPatch(patch) {
+  Object.assign(pendingSettingsPatch, patch || {});
+  if (patch && patch.theme) applyTheme(patch.theme);
+  clearTimeout(settingsSaveTimer);
+  settingsSaveTimer = setTimeout(async () => {
+    const mergedPatch = pendingSettingsPatch;
+    pendingSettingsPatch = {};
+    settingsSaveTimer = null;
+    const next = await window.lunar.setSettings(mergedPatch).catch(() => null);
+    mergeSettings(next);
+  }, 200);
 }
 
 /* Decorative starfield (deterministic-ish, generated once). */
-(function makeStars() {
-  let seed = 42;
-  const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < 56; i++) {
-    const s = document.createElement('i');
-    s.className = 'star';
-    const size = rand() < 0.85 ? 1.5 : 2.6;
-    s.style.width = `${size}px`;
-    s.style.height = `${size}px`;
-    s.style.left = `${rand() * 100}%`;
-    s.style.top = `${rand() * 100}%`;
-    s.style.opacity = String(0.12 + rand() * 0.45);
-    frag.appendChild(s);
-  }
-  els.stars.appendChild(frag);
-})();
+makeStars(els.stars);
 
 function sampleArtworkRgb(url, onRgb) {
   if (!url) return;
@@ -148,71 +148,27 @@ function applyTheme(mode) {
   const effective = themeMode === 'light' || (themeMode === 'system' && themeMedia.matches) ? 'light' : 'dark';
   document.body.classList.toggle('light', effective === 'light');
 }
+window.applyTheme = applyTheme;
 themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
+
+const viz = createVisualizer({
+  canvas: document.getElementById('vizCanvas'),
+  getExpanded: () => document.body.classList.contains('expanded'),
+  getAccentRgb: () => document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250',
+  getSidebarEl: () => document.getElementById('sidebar')
+});
+const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
+window.lunar.onVisualizer((lv) => viz.setLevels(lv));
+
 // Reduced motion is an app setting (default off), independent of the OS.
 let reduceMotionSetting = false;
 function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
   document.body.classList.toggle('reduced-motion', reduceMotionSetting);
-  syncVizState();
+  viz.setReduceMotion(reduceMotionSetting);
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
-}
-let visualizerSetting = true;
-let vizTarget = { bass: 0, level: 0 };
-let vizBarWidthRatio = 0.66;
-let vizBarMaxH = 0.26;
-let vizBarCount = 64;
-let vizSensitivity = 1.15;
-let vizResponse = 65;
-let vizContrast = 1.15;
-let vizCeiling = 1.0;
-let vizColorMode = 'accent';
-let vizStyle = 'bars';
-let vizCustomColor = [192, 95, 142];
-let vizSamples = [];
-let vizCurrent = { bass: 0, level: 0 };
-let vizRaf = null;
-let vizLastT = 0;
-function setVizVars(bass, level) {
-  const de = document.documentElement.style;
-  de.setProperty('--viz-bass', bass.toFixed(3));
-  de.setProperty('--viz-level', level.toFixed(3));
-}
-function vizLoop() {
-  vizRaf = requestAnimationFrame(vizLoop);
-  const now = performance.now();
-  const dt = vizLastT ? Math.min(100, now - vizLastT) : 16;
-  vizLastT = now;
-  const k = 1 - Math.exp(-dt / 90);
-  vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
-  vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
-  setVizVars(vizCurrent.bass, vizCurrent.level);
-  if (document.body.classList.contains('expanded') && !document.body.classList.contains('closing')) {
-    sizeVizCanvas();
-    drawVizCanvas(dt);
-  }
-}
-function syncVizState() {
-  const active = visualizerSetting && !reduceMotionSetting && document.body.classList.contains('expanded');
-  document.body.classList.toggle('viz-on', visualizerSetting && !reduceMotionSetting);
-  if (active) {
-    if (!vizRaf) vizLoop();
-  } else {
-    if (vizRaf) cancelAnimationFrame(vizRaf);
-    vizRaf = null;
-    if (!visualizerSetting || reduceMotionSetting) {
-      vizTarget = { bass: 0, level: 0 };
-      vizCurrent = { bass: 0, level: 0 };
-      vizSamples.length = 0;
-      setVizVars(0, 0);
-    }
-  }
-}
-function applyVisualizer(on) {
-  visualizerSetting = !!on;
-  syncVizState();
 }
 function applyUnofficialNote(on) {
   document.body.classList.toggle('hide-unofficial', !on);
@@ -223,311 +179,7 @@ function applyAmbientClock(on) {
 function applyMoonPhase(on) {
   document.body.classList.toggle('hide-moon', !on);
 }
-function applyVizIntensity(v) {
-  const n = Number(v);
-  document.documentElement.style.setProperty('--viz-alpha', Number.isFinite(n) ? String(n) : '0.8');
-}
-function applyVizBars(w, h, count) {
-  const wn = Number(w), hn = Number(h), cn = Number(count);
-  if (Number.isFinite(wn)) vizBarWidthRatio = Math.max(0.1, Math.min(1, wn));
-  if (Number.isFinite(hn)) vizBarMaxH = Math.max(0.05, Math.min(0.6, hn));
-  if (Number.isFinite(cn) && [16, 32, 64].includes(cn)) vizBarCount = cn;
-}
-function applyVizParams(st) {
-  if (!st) return;
-  const s = Number(st.vizSensitivity), r = Number(st.vizResponse), c = Number(st.vizContrast), ce = Number(st.vizCeiling);
-  if (Number.isFinite(s)) vizSensitivity = Math.max(0.3, Math.min(3, s));
-  if (Number.isFinite(r)) vizResponse = Math.max(0, Math.min(100, r));
-  if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
-  if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
-  if (st.vizColorMode === 'gaming' || st.vizColorMode === 'accent' || st.vizColorMode === 'custom') vizColorMode = st.vizColorMode;
-  if (st.vizStyle === 'wave' || st.vizStyle === 'bars') vizStyle = st.vizStyle;
-  const rgb = parseHexRgb(st.vizCustomColor);
-  if (rgb) vizCustomColor = rgb;
-}
-const VIZ_BANDS = 48;
-function vizResample(src) {
-  const out = new Float32Array(VIZ_BANDS);
-  if (!src || !src.length) return out;
-  for (let i = 0; i < VIZ_BANDS; i++) {
-    const pos = (i / (VIZ_BANDS - 1)) * (src.length - 1);
-    const lo = Math.floor(pos);
-    const hi = Math.min(src.length - 1, lo + 1);
-    out[i] = src[lo] + (src[hi] - src[lo]) * (pos - lo);
-  }
-  return out;
-}
-window.lunar.onVisualizer((lv) => {
-  if (!visualizerSetting || reduceMotionSetting || !lv) return;
-  const bands = vizResample(lv.bands || []);
-  vizSamples.push({ bands, at: performance.now() });
-  if (vizSamples.length > 2) vizSamples.splice(0, vizSamples.length - 2);
-  vizTarget.bass = (bands[0] + bands[1] + bands[2] + bands[3]) / 4;
-  let sum = 0;
-  for (let i = 0; i < bands.length; i++) sum += bands[i];
-  vizTarget.level = sum / bands.length;
-});
-const vizCanvas = document.getElementById('vizCanvas');
-const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
-let vizBandCurrent = new Float32Array(VIZ_BANDS);
-let vizSmooth = new Float32Array(VIZ_BANDS);
-// cava core state (cavacore.c): gravity fall, integral memory, peak.
-let vizMem = new Float32Array(VIZ_BANDS);
-let vizPeak = new Float32Array(VIZ_BANDS);
-let vizFall = new Float32Array(VIZ_BANDS);
-let vizPrevOut = new Float32Array(VIZ_BANDS);
-let vizAutosens = 1;
-let vizSensInit = true;
-let vizParticles = [];
-let vizCanvasW = 0;
-let vizCanvasH = 0;
-function sizeVizCanvas() {
-  if (!vizCanvas) return;
-  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-  vizCanvasW = Math.floor(window.innerWidth * dpr);
-  vizCanvasH = Math.floor(window.innerHeight * dpr);
-  if (vizCanvas.width !== vizCanvasW || vizCanvas.height !== vizCanvasH) {
-    vizCanvas.width = vizCanvasW;
-    vizCanvas.height = vizCanvasH;
-  }
-}
-window.addEventListener('resize', sizeVizCanvas);
-function rgbToHsl([r, g, b]) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  const d = max - min;
-  const l = (max + min) / 2;
-  const s = d === 0 ? 0 : (l > 0.5 ? d / (2 - max - min) : d / (max + min));
-  let h = 0;
-  if (d !== 0) {
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-  }
-  return [h, s, l];
-}
-function hslToRgb(h, s, l) {
-  h = (((h % 360) + 360) % 360) / 360;
-  if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const f = (t) => {
-    let tt = t;
-    if (tt < 0) tt += 1;
-    if (tt > 1) tt -= 1;
-    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
-    if (tt < 1 / 2) return q;
-    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
-    return p;
-  };
-  return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
-}
-function drawVizCanvas(dtMs) {
-  if (!vizCtx || !vizCanvasW) return;
-  const dt = dtMs || 16;
-  const now = performance.now();
-  const resp = vizResponse / 100;
-  // cava core (cavacore.c), run per frame on the interpolated input:
-  // gravity fall (peak hangs, then drops quadratically), integral
-  // smoothing, and autosens that backs off while anything overshoots
-  // the sensitivity ceiling and creeps up while there's headroom.
-  {
-    const fps = Math.max(1, 1000 / Math.max(1, dt));
-    const framerateMod = 66 / fps;
-    const nr = 0.77;
-    const gravityMod = Math.pow(framerateMod, 2.5) * 2 / nr * (0.6 + 1.2 * resp);
-    const integralMod = Math.pow(framerateMod, 0.1);
-    const clipLevel = (0.75 + 0.35 * vizSensitivity) * vizCeiling;
-    let s0 = null, s1 = null, t = 1, span = 1;
-    if (vizSamples.length) {
-      s1 = vizSamples[vizSamples.length - 1];
-      s0 = vizSamples.length > 1 ? vizSamples[vizSamples.length - 2] : s1;
-      span = Math.max(8, s1.at - s0.at);
-      t = Math.min(1, Math.max(0, (now - s1.at) / span));
-    }
-    let overshoot = false;
-    let bassSum = 0, levelSum = 0;
-    for (let i = 0; i < VIZ_BANDS; i++) {
-      const rawIn = s1 ? s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t : vizBandCurrent[i];
-      const scaled = Math.pow(Math.max(0, rawIn), vizContrast) * vizAutosens;
-      let out;
-      if (scaled < vizPrevOut[i]) {
-        out = vizPeak[i] * (1 - vizFall[i] * vizFall[i] * gravityMod);
-        if (out < 0) out = 0;
-        vizFall[i] += 0.028 * (dt / 16.667);
-      } else {
-        vizPeak[i] = scaled;
-        vizFall[i] = 0;
-        out = scaled;
-      }
-      vizPrevOut[i] = out;
-      out = vizMem[i] * nr / integralMod + out;
-      vizMem[i] = out;
-      if (out > clipLevel) overshoot = true;
-      const clipped = Math.min(vizCeiling, out);
-      vizBandCurrent[i] = clipped;
-      levelSum += clipped;
-      if (i < 4) bassSum += clipped;
-    }
-    if (overshoot) {
-      vizAutosens *= (1 - 0.02 * framerateMod);
-      vizSensInit = false;
-    } else {
-      vizAutosens *= (1 + (vizSensInit ? 0.1 : 0.001) * framerateMod);
-    }
-    vizAutosens = Math.max(0.02, Math.min(30, vizAutosens));
-    vizSmooth.set(vizBandCurrent);
-    vizTarget.bass = Math.min(1, bassSum / 4);
-    vizTarget.level = Math.min(1, levelSum / VIZ_BANDS);
-  }
-  const rgb = document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250';
-  const ctx = vizCtx;
-  ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
-  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-  const sideEl = document.getElementById('sidebar');
-  const left = Math.round((sideEl ? sideEl.getBoundingClientRect().right : 0) * dpr);
-  const availW = Math.max(0, vizCanvasW - left);
-  // cava-style bars: bottom-anchored rounded bars, one per log band,
-  // vertical accent gradient. The shared pipeline (48 log bands,
-  // slow autosens in the guest, sample interpolation + dt smoothing,
-  // soft-knee shaping here) keeps spectral shape and dynamics —
-  // none of the pegged, flat-topped "box" look.
-  const maxH = vizCanvasH * vizBarMaxH;
-  const idle = 1 - vizCurrent.level;
-  const bars = vizBarCount;
-  const slot = availW / bars;
-  const bw = Math.max(2, slot * vizBarWidthRatio);
-  const partsRgb = vizColorMode === 'gaming'
-    ? hslToRgb((now * 0.045) % 360, 0.85, 0.6)
-    : vizColorMode === 'custom'
-      ? vizCustomColor
-      : rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
-  const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
-  const isGaming = vizColorMode === 'gaming';
-  const gBot = isGaming
-    ? hslToRgb(baseHue, 1, 0.5)
-    : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.3, 0.5)), baseLight * 0.55);
-  const gMid = isGaming
-    ? hslToRgb(baseHue + 45, 1, 0.55)
-    : hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.42)), Math.min(0.72, baseLight * 1.05));
-  const gTop = isGaming
-    ? hslToRgb(baseHue + 90, 1, 0.65)
-    : hslToRgb(baseHue + 38, Math.min(1, Math.max(baseSat, 0.4)), Math.min(0.82, baseLight + 0.22));
-  const grad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - maxH);
-  grad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : '.9'})`);
-  grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.75' : '.6'})`);
-  grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.55' : '.45'})`);
-    ctx.fillStyle = grad;
-  if (vizStyle === 'wave') {
-    const pts = [];
-    for (let i = 0; i < bars; i++) {
-      const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
-      const pos = (i / Math.max(1, bars - 1)) * (VIZ_BANDS - 1);
-      const loI = Math.floor(pos);
-      const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
-      const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-      const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
-      pts.push({ x: left + (availW * i) / Math.max(1, bars - 1), y: vizCanvasH - Math.max(2, v * maxH) });
-    }
-    const traceWave = (arr, close) => {
-      const p = (idx) => arr[Math.max(0, Math.min(arr.length - 1, idx))];
-      ctx.beginPath();
-      ctx.moveTo(arr[0].x, arr[0].y);
-      for (let i = 0; i < arr.length - 1; i++) {
-        const p0 = p(i - 1), p1 = p(i), p2 = p(i + 1), p3 = p(i + 2);
-        ctx.bezierCurveTo(
-          p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
-          p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
-          p2.x, p2.y
-        );
-      }
-      if (close) {
-        ctx.lineTo(arr[arr.length - 1].x, vizCanvasH);
-        ctx.lineTo(arr[0].x, vizCanvasH);
-        ctx.closePath();
-      }
-    };
-    traceWave(pts, true);
-    ctx.fill();
-    const crestGrad = ctx.createLinearGradient(left, 0, left + availW, 0);
-    const cA = hslToRgb(baseHue, Math.min(1, Math.max(baseSat * 1.2, 0.45)), Math.min(0.75, baseLight * 1.05));
-    const cB = hslToRgb(baseHue + 55, Math.min(1, Math.max(baseSat * 1.15, 0.45)), 0.6);
-    const cC = hslToRgb(baseHue + 110, Math.min(1, Math.max(baseSat * 1.1, 0.45)), Math.min(0.8, baseLight + 0.15));
-    crestGrad.addColorStop(0, `rgba(${cA[0]}, ${cA[1]}, ${cA[2]}, .85)`);
-    crestGrad.addColorStop(0.55, `rgba(${cB[0]}, ${cB[1]}, ${cB[2]}, .8)`);
-    crestGrad.addColorStop(1, `rgba(${cC[0]}, ${cC[1]}, ${cC[2]}, .75)`);
-    traceWave(pts, false);
-    ctx.strokeStyle = crestGrad;
-    ctx.lineWidth = Math.max(1.5, vizCanvasW * 0.0016);
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-  } else {
-ctx.fillStyle = grad;
-  for (let i = 0; i < bars; i++) {
-    const breathe = 0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42);
-    const pos = (i / (bars - 1)) * (VIZ_BANDS - 1);
-    const loI = Math.floor(pos);
-    const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
-    const bandV = vizSmooth[loI] + (vizSmooth[hiI] - vizSmooth[loI]) * (pos - loI);
-    const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
-    const h = Math.max(2, v * maxH);
-    const x = left + i * slot + (slot - bw) / 2;
-    const y = vizCanvasH - h;
-    // Bars penetrate through the bottom edge: extending the rect below
-    // the canvas puts the rounded bottom corners off-screen, so only
-    // the rounded tops are visible.
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x, y, bw, h + bw, Math.min(bw / 2, 6 * dpr));
-    else ctx.rect(x, y, bw, h + bw);
-    ctx.fill();
-    // Frequency hue ramp: tint toward a hue-rotated accent across the
-    // spectrum (bass near accent, treble shifted) for richer color.
-    const tintRgb = isGaming
-      ? hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, 1, 0.55)
-      : hslToRgb(baseHue + (i / Math.max(1, bars - 1)) * 110, Math.min(1, Math.max(baseSat * 1.2, 0.55)), 0.55);
-    ctx.fillStyle = `rgba(${tintRgb[0]}, ${tintRgb[1]}, ${tintRgb[2]}, ${isGaming ? '.35' : '.28'})`;
-    ctx.fill();
-    ctx.fillStyle = grad;
-  }
-  }
-  // Slow drifting dust motes (ambient second-screen feel), dt-based so
-  // their speed no longer depends on the frame rate.
-  if (!vizParticles.length) {
-    for (let i = 0; i < 30; i++) {
-      vizParticles.push({
-        fx: Math.random(),
-        y: Math.random() * vizCanvasH,
-        r: (0.7 + Math.random() * 1.3) * dpr,
-        s: (5 + Math.random() * 13) * dpr,
-        ph: Math.random() * Math.PI * 2
-      });
-    }
-  }
-  const nowSec = now / 1000;
-  for (const p of vizParticles) {
-    p.y -= p.s * (dt / 1000);
-    if (p.y < -4) { p.y = vizCanvasH + 4; p.fx = Math.random(); }
-    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(nowSec * 0.9 + p.ph));
-    const sway = Math.sin(nowSec * 0.4 + p.ph) * 6 * dpr;
-    ctx.fillStyle = `rgba(${rgb}, ${(0.2 * tw).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(left + p.fx * availW + sway, p.y, p.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-const ambientTimeEl = document.getElementById('ambientTime');
-const ambientDateEl = document.getElementById('ambientDate');
-function updateAmbientClock() {
-  if (!ambientTimeEl) return;
-  const d = new Date();
-  ambientTimeEl.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  if (ambientDateEl) {
-    ambientDateEl.textContent = d.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
-  }
-}
-updateAmbientClock();
-setInterval(updateAmbientClock, 5000);
+startAmbientClock(document.getElementById('ambientTime'), document.getElementById('ambientDate'));
 function setRepeatMode(btn, label) {
   if (!btn) return;
   const text = label || '';
@@ -557,10 +209,6 @@ function applyLyricsSize(px) {
   const v = Math.max(12, Math.min(22, Number(px) || 15));
   document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
 }
-function parseHexRgb(hex) {
-  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
-  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-}
 function applyManualAccent(hex) {
   const rgb = parseHexRgb(hex);
   if (!rgb) return;
@@ -573,11 +221,6 @@ function applyManualAccent(hex) {
 let activeBlur = els.blurA;
 const rejectedArtUrls = new Set();
 let currentArtVideoId = '';
-function ytimgDowngrade(url) {
-  if (/\/maxresdefault\.jpg/.test(url)) return url.replace('/maxresdefault.jpg', '/sddefault.jpg');
-  if (/\/sddefault\.jpg/.test(url)) return url.replace('/sddefault.jpg', '/hqdefault.jpg');
-  return '';
-}
 function showArtworkUrl(url) {
   currentArtwork = url;
   document.body.classList.add('has-art');
@@ -867,15 +510,6 @@ function goPlayer() {
 }
 
 /* ---------------- rows & pages ---------------- */
-function hiResThumb(url, size = 1200) {
-  if (!url) return url;
-  if (/i\.ytimg\.com\//.test(url)) {
-    // sddefault is the safe ceiling: maxresdefault is missing for many
-    // videos and YouTube answers with a 120x90 placeholder image.
-    return url.replace(/\/(mqdefault|hqdefault|sddefault|default)\.jpg/, '/sddefault.jpg');
-  }
-  return url.replace(/=([sw])\d+(?:-h\d+)?/, (m, kind) => (kind === 's' ? `=s${size}` : `=w${size}-h${size}`));
-}
 function optimisticPlay(item) {
   if (!item || !item.id) return;
   clearABLoop();
@@ -1074,52 +708,18 @@ document.addEventListener('click', (e) => {
 }, true);
 
 /* ---------------- modal ---------------- */
-function openModal(title) {
-  modalSeq++;
-  els.modalTitle.textContent = title || '';
-  els.modalBody.textContent = '';
-  els.modalOverlay.hidden = false;
-}
-function closeModal() {
-  modalSeq++;
-  capturingKeyAction = null;
-  keySettingsStatusEl = null;
-  keySettingsRenderRows = null;
-  els.modalOverlay.hidden = true;
-}
-els.modalClose.addEventListener('click', closeModal);
-els.modalOverlay.addEventListener('click', (e) => { if (e.target === els.modalOverlay) closeModal(); });
-function modalStatus(parent, text) {
-  const st = document.createElement('p');
-  st.className = 'modal-status';
-  st.textContent = text || '';
-  parent.appendChild(st);
-  return st;
-}
-function fieldRow(parent, labelText, control) {
-  const wrap = document.createElement('div');
-  wrap.className = 'modal-field';
-  const lab = document.createElement('label');
-  lab.textContent = labelText;
-  wrap.append(lab, control);
-  parent.appendChild(wrap);
-  return wrap;
-}
-function actionRow(parent) {
-  const row = document.createElement('div');
-  row.className = 'modal-actions';
-  parent.appendChild(row);
-  return row;
-}
-function modalButton(parent, label, cls, fn) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'modal-btn' + (cls ? ' ' + cls : '');
-  b.textContent = label;
-  b.addEventListener('click', fn);
-  parent.appendChild(b);
-  return b;
-}
+const modal = createModalController({
+  overlay: els.modalOverlay,
+  titleEl: els.modalTitle,
+  bodyEl: els.modalBody,
+  closeBtn: els.modalClose,
+  onAfterClose: () => {
+    capturingKeyAction = null;
+    keySettingsStatusEl = null;
+    keySettingsRenderRows = null;
+  }
+});
+const { openModal, closeModal, modalStatus, fieldRow, actionRow, modalButton } = modal;
 
 /* ---------------- own playlists ---------------- */
 let myPlaylists = [];
@@ -1131,10 +731,6 @@ let localPlaylists = [];
 // while it lags behind a just-performed toggle.
 const libraryToggleOverrides = new Map();
 let currentPageDescription = '';
-function barePlId(id) {
-  const s = String(id || '');
-  return s.startsWith('VLPL') ? s.slice(2) : s;
-}
 async function refreshMyPlaylists() {
   const res = await window.lunar.listMyPlaylists().catch(() => null);
   if (res && res.ok && Array.isArray(res.items)) {
@@ -1249,13 +845,13 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
 }
 async function openPlaylistPicker(item) {
   openModal('プレイリストに追加');
-  const seq = modalSeq;
+  const seq = modal.getSeq();
   const body = els.modalBody;
   const status = modalStatus(body, '読み込み中…');
   const list = document.createElement('div');
   body.appendChild(list);
   const playlists = await refreshMyPlaylists();
-  if (seq !== modalSeq || els.modalOverlay.hidden) return;
+  if (seq !== modal.getSeq() || !modal.isOpen()) return;
   status.remove();
   if (!playlists.length) {
     const p = document.createElement('p');
@@ -1371,41 +967,8 @@ function openPlaylistManageModal() {
     }
   });
 }
-const KEY_ACTIONS = [
-  { id: 'toggle', label: '再生／一時停止', defaults: ['Space', 'k'] },
-  { id: 'seekBack', label: '5秒戻る', defaults: ['j'] },
-  { id: 'seekForward', label: '5秒進む', defaults: ['l'] },
-  { id: 'mute', label: 'ミュート切替', defaults: ['m'] },
-  { id: 'next', label: '次の曲', defaults: ['n'] },
-  { id: 'prev', label: '前の曲', defaults: ['p'] },
-  { id: 'queue', label: 'キューを開く', defaults: ['q'] },
-  { id: 'expanded', label: '拡大プレイヤー切替', defaults: ['f'] },
-  { id: 'theater', label: 'シアターモード切替', defaults: ['t'] },
-  { id: 'abLoop', label: 'A-Bリピート切替', defaults: [] },
-  { id: 'share', label: 'リンクをコピー', defaults: [] },
-  { id: 'search', label: '検索にフォーカス', defaults: ['/'] },
-  { id: 'shortcuts', label: 'ショートカット一覧', defaults: ['?'] }
-];
 let keyBindings = {};
-function bindingFor(id) {
-  const action = KEY_ACTIONS.find((a) => a.id === id);
-  const bound = keyBindings && keyBindings[id];
-  if (Array.isArray(bound) && bound.length) return bound.slice();
-  return action ? action.defaults.slice() : [];
-}
-function displayKey(desc) {
-  if (!desc) return '';
-  if (desc.length === 1) return desc.toUpperCase();
-  return desc;
-}
-function keyDescriptor(e) {
-  if (!e || !e.key) return null;
-  if (e.key === ' ') return 'Space';
-  if (e.key === 'Escape') return 'Escape';
-  if (e.key.length === 1) return e.key.toLowerCase();
-  if (['Control', 'Shift', 'Alt', 'Meta', 'CapsLock', 'Tab'].includes(e.key)) return null;
-  return e.key;
-}
+function bindingFor(id) { return bindingForMap(keyBindings, id); }
 function applyKeyBindings(bindings) {
   keyBindings = (bindings && typeof bindings === 'object') ? bindings : {};
 }
@@ -1905,345 +1468,34 @@ function setupHomeMore(page) {
   }, { root: els.pageSections, rootMargin: '800px' });
   homeMoreObserver.observe(sentinel);
 }
-function greeting() {
-  const h = new Date().getHours();
-  if (h >= 4 && h < 11) return 'おはようございます';
-  if (h >= 11 && h < 17) return 'こんにちは';
-  return 'こんばんは';
-}
 function restorePageScroll() {
   const saved = savedPageScrolls.get(pageScrollKey(currentNav));
   if (saved) els.pageSections.scrollTop = saved;
 }
 function renderSettingsPage() {
-  const st = currentSettings || { eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true, fadeInSec: 0, outputDeviceId: '' };
-  els.pageSections.textContent = '';
-  const save = (patch) => {
-    Object.assign(pendingSettingsPatch, patch || {});
-    if (patch && patch.theme) applyTheme(patch.theme);
-    clearTimeout(settingsSaveTimer);
-    settingsSaveTimer = setTimeout(async () => {
-      const mergedPatch = pendingSettingsPatch;
-      pendingSettingsPatch = {};
-      settingsSaveTimer = null;
-      const next = await window.lunar.setSettings(mergedPatch).catch(() => null);
-      mergeSettings(next);
-    }, 200);
-  };
-  const group = (title) => {
-    const g = document.createElement('div');
-    g.className = 'settings-group';
-    const h = document.createElement('h3');
-    h.className = 'section-title';
-    h.textContent = title;
-    g.appendChild(h);
-    els.pageSections.appendChild(g);
-    return g;
-  };
-  const row = (parent, label) => {
-    const r = document.createElement('div');
-    r.className = 'setting-row';
-    const l = document.createElement('span');
-    l.className = 's-label';
-    l.textContent = label;
-    r.appendChild(l);
-    parent.appendChild(r);
-    return r;
-  };
-  const toggle = (parent, label, val, onChange) => {
-    const r = row(parent, label);
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + (val ? ' active' : '');
-    b.textContent = val ? '有効' : '無効';
-    b.addEventListener('click', () => {
-      const nv = !b.classList.contains('active');
-      b.classList.toggle('active', nv);
-      b.textContent = nv ? '有効' : '無効';
-      onChange(nv);
-    });
-    r.appendChild(b);
-  };
-  const slider = (parent, label, min, max, step, val, fmtFn, onInput) => {
-    const r = row(parent, label);
-    const inp = document.createElement('input');
-    inp.type = 'range';
-    inp.min = min; inp.max = max; inp.step = step; inp.value = val;
-    const v = document.createElement('span');
-    v.className = 's-val';
-    v.textContent = fmtFn(Number(val));
-    inp.addEventListener('input', () => { v.textContent = fmtFn(Number(inp.value)); onInput(Number(inp.value)); });
-    r.append(inp, v);
-  };
-  const audio = group('オーディオ');
-  toggle(audio, 'イコライザー', st.eqEnabled, (v) => { st.eqEnabled = v; save({ eqEnabled: v }); });
-  const presetRow = row(audio, 'プリセット');
-  for (const [label, gains] of [['フラット', [0, 0, 0, 0, 0]], ['低音ブースト', [6, 4, 1, -1, -2]], ['ボーカル', [-2, 1, 4, 3, 1]], ['高音ブースト', [-2, -1, 1, 4, 6]]]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip';
-    b.textContent = label;
-    b.addEventListener('click', () => {
-      const tgt = currentSettings || st;
-      tgt.eqGains = [...gains];
-      tgt.eqEnabled = true;
-      save({ eqGains: [...gains], eqEnabled: true });
-      renderSettingsPage();
-    });
-    presetRow.appendChild(b);
-  }
-  ['60 Hz', '230 Hz', '910 Hz', '3.4 kHz', '10 kHz'].forEach((f, i) => {
-    slider(audio, f, -12, 12, 1, st.eqGains[i] || 0, (v) => `${v} dB`, (v) => { st.eqGains[i] = v; save({ eqGains: [...st.eqGains] }); });
+  renderSettingsPageView({
+    container: els.pageSections,
+    getCurrentSettings: () => currentSettings,
+    getCurrentArtwork: () => currentArtwork,
+    saveSettingsPatch,
+    applyTheme,
+    applyReduceMotion,
+    applyVisualizer,
+    applyVizIntensity,
+    applyVizBars,
+    applyVizParams,
+    resetVizAutosens: () => viz.resetAutosens(),
+    applyUnofficialNote,
+    applyAmbientClock,
+    applyMoonPhase,
+    applyLyricsSize,
+    applyManualAccent,
+    applyAccentFromArtwork,
+    openShortcutsModal,
+    listAudioOutputs: () => window.lunar.listAudioOutputs(),
+    setSpeed: (v) => window.lunar.setSpeed(v),
+    pickDownloadDir: () => window.lunar.pickDownloadDir()
   });
-  slider(audio, 'プリエンプ', -12, 12, 1, st.preampDb || 0, (v) => `${v} dB`, (v) => { st.preampDb = v; save({ preampDb: v }); });
-  toggle(audio, 'リミッター', st.limiter, (v) => { st.limiter = v; save({ limiter: v }); });
-  const viz = group('ビジュアライザー');
-  toggle(viz, 'ビジュアライザー', st.visualizer !== false, (v) => { st.visualizer = v; save({ visualizer: v }); applyVisualizer(v); });
-  const vizPresetRow = row(viz, 'プリセット');
-  const VIZ_PRESETS = {
-    calm: { label: '控えめ', vizSensitivity: 0.85, vizResponse: 25, vizContrast: 1.05, vizCeiling: 0.85 },
-    standard: { label: '標準', vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0 },
-    aggressive: { label: '激しい', vizSensitivity: 2.2, vizResponse: 92, vizContrast: 1.05, vizCeiling: 1.35 }
-  };
-  for (const [key, preset] of Object.entries(VIZ_PRESETS)) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + ((st.vizPreset || 'standard') === key ? ' active' : '');
-    b.textContent = preset.label;
-    b.addEventListener('click', () => {
-      const { label, ...patch } = preset;
-      Object.assign(st, patch);
-      st.vizPreset = key;
-      save({ ...patch, vizPreset: key });
-      applyVizParams(st);
-      vizAutosens = 1;
-      vizSensInit = true;
-      renderSettingsPage();
-    });
-    vizPresetRow.appendChild(b);
-  }
-  const colorRow = row(viz, 'カラー');
-  for (const [mode, label] of [['accent', 'アクセント'], ['gaming', 'ゲーミング'], ['custom', 'カスタム']]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.mode = mode;
-    b.className = 'chip' + ((st.vizColorMode || 'accent') === mode ? ' active' : '');
-    b.textContent = label;
-    b.addEventListener('click', () => { st.vizColorMode = mode; save({ vizColorMode: mode }); applyVizParams(st); renderSettingsPage(); });
-    colorRow.appendChild(b);
-  }
-  const customColorInp = document.createElement('input');
-  customColorInp.type = 'color';
-  customColorInp.className = 'settings-color';
-  customColorInp.value = (typeof st.vizCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(st.vizCustomColor)) ? st.vizCustomColor : '#c05f8e';
-  customColorInp.title = 'カスタムカラー';
-  customColorInp.addEventListener('input', () => {
-    st.vizColorMode = 'custom';
-    st.vizCustomColor = customColorInp.value;
-    save({ vizColorMode: 'custom', vizCustomColor: customColorInp.value });
-    applyVizParams(st);
-    colorRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.mode === 'custom'));
-  });
-  colorRow.appendChild(customColorInp);
-  const styleRow = row(viz, '表示方式');
-  for (const [mode, label] of [['bars', 'バー'], ['wave', '波']]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + ((st.vizStyle || 'bars') === mode ? ' active' : '');
-    b.textContent = label;
-    b.addEventListener('click', () => { st.vizStyle = mode; save({ vizStyle: mode }); applyVizParams(st); renderSettingsPage(); });
-    styleRow.appendChild(b);
-  }
-  const vizManual = () => {
-    st.vizPreset = 'custom';
-    vizPresetRow.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
-  };
-  slider(viz, '強さ', 0.2, 1.4, 0.05, st.vizIntensity != null ? st.vizIntensity : 0.8, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizIntensity = v; vizManual(); save({ vizIntensity: v, vizPreset: 'custom' }); applyVizIntensity(v); });
-  slider(viz, '感度', 0.5, 2.5, 0.05, st.vizSensitivity != null ? st.vizSensitivity : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizSensitivity = v; vizManual(); save({ vizSensitivity: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, '応答スピード', 0, 100, 1, st.vizResponse != null ? st.vizResponse : 65, (v) => `${Math.round(v)}%`, (v) => { st.vizResponse = v; vizManual(); save({ vizResponse: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, 'コントラスト', 0.8, 1.8, 0.05, st.vizContrast != null ? st.vizContrast : 1.15, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizContrast = v; vizManual(); save({ vizContrast: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, '上限', 0.5, 3.0, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); save({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
-  slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; vizManual(); save({ vizBarHeight: v, vizPreset: 'custom' }); applyVizBars(st.vizBarWidth, v); });
-  slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; vizManual(); save({ vizBarWidth: v, vizPreset: 'custom' }); applyVizBars(v, st.vizBarHeight); });
-  const countRow = row(viz, 'バンド数');
-  for (const n of [64, 32, 16]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + ((st.vizBarCount || 64) === n ? ' active' : '');
-    b.textContent = `${n}本`;
-    b.addEventListener('click', () => { st.vizBarCount = n; vizManual(); save({ vizBarCount: n, vizPreset: 'custom' }); applyVizBars(st.vizBarWidth, st.vizBarHeight, n); renderSettingsPage(); });
-    countRow.appendChild(b);
-  }
-  toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; save({ skipSilence: v }); });
-  slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; save({ fadeInSec: v }); });
-  const outRow = row(audio, '出力デバイス');
-  const sel = document.createElement('select');
-  sel.className = 'settings-select';
-  const def = document.createElement('option');
-  def.value = '';
-  def.textContent = 'デフォルト';
-  sel.appendChild(def);
-  outRow.appendChild(sel);
-  window.lunar.listAudioOutputs().then((list) => {
-    for (const d of list || []) {
-      const o = document.createElement('option');
-      o.value = d.deviceId;
-      o.textContent = d.label;
-      sel.appendChild(o);
-    }
-    sel.value = st.outputDeviceId || '';
-  }).catch(() => {});
-  sel.addEventListener('change', () => { st.outputDeviceId = sel.value; save({ outputDeviceId: sel.value }); });
-  const general = group('一般');
-  toggle(general, '曲切り替え通知', st.toastEnabled !== false, (v) => { st.toastEnabled = v; save({ toastEnabled: v }); });
-  const startRow = row(general, '起動時の画面');
-  for (const [view, label] of [['home', 'ホーム'], ['player', 'プレイヤー']]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + ((st.startView || 'home') === view ? ' active' : '');
-    b.textContent = label;
-    b.addEventListener('click', () => {
-      st.startView = view;
-      save({ startView: view });
-      startRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
-    });
-    startRow.appendChild(b);
-  }
-  const themeRow = row(general, 'テーマ');
-  for (const [mode, label] of [['dark', 'ダーク'], ['light', 'ライト'], ['system', '自動（OS連動）']]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + (((st.theme || 'dark') === mode) ? ' active' : '');
-    b.textContent = label;
-    b.addEventListener('click', () => {
-      st.theme = mode;
-      save({ theme: mode });
-      applyTheme(mode);
-      themeRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
-    });
-    themeRow.appendChild(b);
-  }
-  toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; save({ reduceMotion: v }); applyReduceMotion(v); });
-  const speedRow = row(general, '再生速度（既定）');
-  for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + (Math.abs((st.playbackRate || 1) - v) < 0.001 ? ' active' : '');
-    b.textContent = `${v}x`;
-    b.addEventListener('click', () => {
-      st.playbackRate = v;
-      save({ playbackRate: v });
-      window.lunar.setSpeed(v);
-      speedRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === b));
-    });
-    speedRow.appendChild(b);
-  }
-  const engineRow = row(general, '再生エンジン');
-  const engineSel = document.createElement('select');
-  engineSel.className = 'settings-select';
-  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・推奨）'], ['mpv', 'mpvエンジン（軽量・直接再生）']]) {
-    const o = document.createElement('option');
-    o.value = val;
-    o.textContent = label;
-    engineSel.appendChild(o);
-  }
-  engineSel.value = st.playbackEngine === 'mpv' ? 'mpv' : 'guest';
-  engineSel.addEventListener('change', () => { st.playbackEngine = engineSel.value; save({ playbackEngine: engineSel.value }); });
-  engineRow.appendChild(engineSel);
-  const engineNote = document.createElement('p');
-  engineNote.className = 'modal-status';
-  engineNote.textContent = 'ゲストエンジン（推奨）：公式ページで再生します。ログイン・履歴の同期やビジュアライザーがそのまま効きます。mpvは軽量な直接再生で音程だけを変えられますが、ビジュアライザー等のゲスト側機能は使えません。切り替えは次の曲から適用されます。';
-  general.appendChild(engineNote);
-  toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
-  toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
-  toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; save({ showUnofficialNote: v }); applyUnofficialNote(v); });
-  toggle(general, '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; save({ showAmbientClock: v }); applyAmbientClock(v); });
-  toggle(general, '月齢表示（サイドバー）', st.showMoonPhase === true, (v) => { st.showMoonPhase = v; save({ showMoonPhase: v }); applyMoonPhase(v); });
-  toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; save({ apiEnabled: v }); });
-  const apiPortRow = row(general, 'APIポート');
-  const apiPortSel = document.createElement('select');
-  apiPortSel.className = 'settings-select';
-  for (const p of [26538, 26539, 8080, 8765, 9000, 10000]) {
-    const o = document.createElement('option');
-    o.value = String(p);
-    o.textContent = p === 26538 ? '26538（Pear互換・既定）' : String(p);
-    apiPortSel.appendChild(o);
-  }
-  if (st.apiPort && ![26538, 26539, 8080, 8765, 9000, 10000].includes(Number(st.apiPort))) {
-    const o = document.createElement('option');
-    o.value = String(st.apiPort);
-    o.textContent = String(st.apiPort);
-    apiPortSel.appendChild(o);
-  }
-  apiPortSel.value = String(st.apiPort || 26538);
-  apiPortSel.addEventListener('change', () => { st.apiPort = Number(apiPortSel.value); save({ apiPort: st.apiPort }); });
-  apiPortRow.appendChild(apiPortSel);
-  const shortcutsRow = row(general, 'キーボードショートカット');
-  const shortcutsBtn = document.createElement('button');
-  shortcutsBtn.type = 'button';
-  shortcutsBtn.className = 'chip';
-  shortcutsBtn.textContent = '一覧を表示';
-  shortcutsBtn.addEventListener('click', () => openShortcutsModal());
-  shortcutsRow.appendChild(shortcutsBtn);
-  toggle(general, '歌詞を自動で追従スクロール', st.lyricsAutoScroll !== false, (v) => { st.lyricsAutoScroll = v; save({ lyricsAutoScroll: v }); });
-  slider(general, '歌詞のフォントサイズ', 12, 22, 1, st.lyricsFontSize || 15, (v) => `${v}px`, (v) => { st.lyricsFontSize = v; applyLyricsSize(v); save({ lyricsFontSize: v }); });
-  const accentRow = row(general, 'アクセントカラー（手動）');
-  const colorInp = document.createElement('input');
-  colorInp.type = 'color';
-  colorInp.className = 'settings-color';
-  colorInp.value = st.accentColor || '#a78bfa';
-  colorInp.addEventListener('input', () => {
-    st.accentColor = colorInp.value;
-    if (currentSettings) currentSettings.accentColor = colorInp.value;
-    applyManualAccent(colorInp.value);
-    save({ accentColor: colorInp.value });
-  });
-  const accentReset = document.createElement('button');
-  accentReset.type = 'button';
-  accentReset.className = 'chip';
-  accentReset.textContent = '自動に戻す';
-  accentReset.addEventListener('click', () => {
-    st.accentColor = '';
-    if (currentSettings) currentSettings.accentColor = '';
-    save({ accentColor: '' });
-    if (currentArtwork) applyAccentFromArtwork(currentArtwork);
-  });
-  accentRow.append(colorInp, accentReset);
-  const dlRow = row(general, 'ダウンロード先');
-  const dlLabel = document.createElement('span');
-  dlLabel.className = 's-val';
-  dlLabel.textContent = st.downloadDir || 'ミュージック / LunarMusic（既定）';
-  const dlBtn = document.createElement('button');
-  dlBtn.type = 'button';
-  dlBtn.className = 'chip';
-  dlBtn.textContent = 'フォルダを選択';
-  dlBtn.addEventListener('click', async () => {
-    const res = await window.lunar.pickDownloadDir().catch(() => null);
-    if (res && res.ok) {
-      st.downloadDir = res.dir;
-      save({ downloadDir: res.dir });
-      dlLabel.textContent = res.dir;
-    }
-  });
-  dlRow.append(dlLabel, dlBtn);
-  const privacy = group('履歴・プライバシー');
-  toggle(privacy, '再生をYouTube Music履歴に記録', st.recordYtmHistory !== false, (v) => { st.recordYtmHistory = v; save({ recordYtmHistory: v }); });
-  toggle(privacy, '前回の再生状況を復元', st.resumePlayback !== false, (v) => { st.resumePlayback = v; save({ resumePlayback: v }); });
-  toggle(privacy, 'Discordのステータスに表示', st.discordPresence === true, (v) => { st.discordPresence = v; save({ discordPresence: v }); });
-  const discordRow = row(privacy, 'Discord Client ID');
-  const discordInp = document.createElement('input');
-  discordInp.type = 'text';
-  discordInp.className = 'settings-select';
-  discordInp.placeholder = 'DiscordアプリのClient ID（数字）';
-  discordInp.value = st.discordClientId || '';
-  discordInp.addEventListener('change', () => { st.discordClientId = discordInp.value.trim(); save({ discordClientId: st.discordClientId }); });
-  discordRow.appendChild(discordInp);
-  toggle(privacy, '検索履歴を保存', st.recordSearchHistory !== false, (v) => {
-    st.recordSearchHistory = v;
-    save({ recordSearchHistory: v });
-    if (!v) { try { localStorage.removeItem('lunar-recent-searches'); } catch { /* ignore */ } }
-  });
-  toggle(privacy, '検索候補に最近再生した曲を表示', st.showRecentPlays !== false, (v) => { st.showRecentPlays = v; save({ showRecentPlays: v }); });
 }
 
 function renderLibraryFilter(kind, restore) {
@@ -3252,10 +2504,6 @@ function showToast(s) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { els.trackToast.hidden = true; }, 4500);
 }
-function fmtSpeed(r) {
-  const v = Math.round((Number(r) || 1) * 100) / 100;
-  return v === 1 ? '1.0x' : `${v}x`;
-}
 
 window.lunar.onState((s) => {
   if (!s) return;
@@ -3420,8 +2668,7 @@ function applyAllSettings(st) {
   if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   applyTheme(st.theme);
   applyReduceMotion(st.reduceMotion === true);
-  visualizerSetting = st.visualizer !== false;
-  syncVizState();
+  applyVisualizer(st.visualizer !== false);
   applyVizIntensity(st.vizIntensity);
   applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount);
   applyVizParams(st);
@@ -3828,10 +3075,6 @@ els.sidePanelClose.addEventListener('click', closeSidePanel);
 els.sidePanelBody.addEventListener('wheel', () => { lyricsManualAt = Date.now(); }, { passive: true });
 
 let pitchSemitones = 0;
-function fmtSemis(v) {
-  const x = Math.round(Number(v) || 0);
-  return `${x > 0 ? '+' : ''}${x}`;
-}
 function refreshPitchBtn() {
   const b = els.pitchBtn;
   const label = els.pitchBtnLabel;
@@ -3978,40 +3221,11 @@ window.lunar.getSettings().then((st) => {
 });
 
 /* Tonight's moon phase (astronomical approximation), shown in sidebar. */
-function updateLunarPhase() {
-  const synodic = 29.530588853;
-  const knownNewMoon = Date.UTC(2000, 0, 6, 18, 14);
-  const age = (((Date.now() - knownNewMoon) / 86400000) % synodic + synodic) % synodic;
-  const frac = age / synodic;
-  const illum = (1 - Math.cos(2 * Math.PI * frac)) / 2;
-  let name;
-  if (frac < 0.03 || frac > 0.97) name = '新月';
-  else if (frac < 0.22) name = '三日月';
-  else if (frac < 0.28) name = '上弦の月';
-  else if (frac < 0.47) name = '満ちゆく月';
-  else if (frac < 0.53) name = '満月';
-  else if (frac < 0.72) name = '欠けゆく月';
-  else if (frac < 0.78) name = '下弦の月';
-  else name = '細い月';
-  const a = document.getElementById('phaseStopA');
-  const b = document.getElementById('phaseStopB');
-  if (a && b) {
-    if (frac < 0.5) {
-      a.setAttribute('offset', `${Math.round((1 - illum) * 100)}%`);
-      a.setAttribute('stop-color', 'rgba(255,255,255,.14)');
-      b.setAttribute('offset', '100%');
-      b.setAttribute('stop-color', '#f2e3bb');
-    } else {
-      a.setAttribute('offset', '0%');
-      a.setAttribute('stop-color', '#f2e3bb');
-      b.setAttribute('offset', `${Math.round(illum * 100)}%`);
-      b.setAttribute('stop-color', 'rgba(255,255,255,.14)');
-    }
-  }
-  const label = document.getElementById('lunarPhaseLabel');
-  if (label) label.textContent = `${name} — 照明 ${Math.round(illum * 100)}%`;
-}
-updateLunarPhase();
+updateLunarPhase({
+  labelEl: document.getElementById('lunarPhaseLabel'),
+  stopA: document.getElementById('phaseStopA'),
+  stopB: document.getElementById('phaseStopB')
+});
 
 /* Startup splash: brief moonlit intro, skippable, respects reduced motion. */
 const splashEl = document.getElementById('splash');
