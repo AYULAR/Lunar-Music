@@ -101,7 +101,7 @@ node tools/lunarctl.mjs play YOASOBI 怪物
 
 ### Under the hood
 
-Electron app: a hidden official YouTube Music page handles login and playback, while our own UI (search, library, queue, lyrics) sits on top powered by InnerTube data. There's also an optional mpv playback engine in Settings if you'd rather skip the browser page.
+Electron app. The recommended setup is the guest engine: a hidden official YouTube Music page handles login and playback, while our own UI (search, library, queue, lyrics) sits on top powered by InnerTube data. There's also an optional mpv engine in Settings for lightweight direct streaming — nice to tinker with, but guest is the way it's meant to be used.
 
 ### Development
 
@@ -190,7 +190,7 @@ node tools/lunarctl.mjs play YOASOBI 怪物
 
 ### 仕組み
 
-Electronアプリです。非表示の公式YouTube Musicページでログインと再生を行い、その上に独自UIを重ねています。カタログデータはInnerTubeから取得しています。設定からmpv再生エンジンに切り替えることもできます。
+Electronアプリです。おすすめはゲストエンジンで、非表示の公式YouTube Musicページでログインと再生を行い、その上に独自UIを重ねています。カタログデータはInnerTubeから取得しています。軽量な直接再生を試したい方向けに、設定からmpv再生エンジンへも切り替えられます。
 
 ### 開発
 

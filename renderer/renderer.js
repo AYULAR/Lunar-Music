@@ -2101,7 +2101,7 @@ function renderSettingsPage() {
   const engineRow = row(general, '再生エンジン');
   const engineSel = document.createElement('select');
   engineSel.className = 'settings-select';
-  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・既定）'], ['mpv', 'mpvエンジン（軽量・直接再生）']]) {
+  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・推奨）'], ['mpv', 'mpvエンジン（軽量・直接再生）']]) {
     const o = document.createElement('option');
     o.value = val;
     o.textContent = label;
@@ -2112,7 +2112,7 @@ function renderSettingsPage() {
   engineRow.appendChild(engineSel);
   const engineNote = document.createElement('p');
   engineNote.className = 'modal-status';
-  engineNote.textContent = 'ゲストは公式ページで再生します（ログイン・履歴の同期に有利）。mpvは音源を直接再生する軽量方式で、音程だけを変えられます。切り替えは次の曲から適用されます。';
+  engineNote.textContent = 'ゲストエンジン（推奨）：公式ページで再生します。ログイン・履歴の同期やビジュアライザーがそのまま効きます。mpvは軽量な直接再生で音程だけを変えられますが、ビジュアライザー等のゲスト側機能は使えません。切り替えは次の曲から適用されます。';
   general.appendChild(engineNote);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; save({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; save({ mediaKeys: v }); });
