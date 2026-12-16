@@ -14,8 +14,6 @@ contextBridge.exposeInMainWorld('lunar', {
   seek: (sec) => ipcRenderer.invoke('player:seek', sec),
   volume: (vol) => ipcRenderer.invoke('player:volume', vol),
   playVideo: (id, playlistId, meta) => ipcRenderer.invoke('player:play-video', id, playlistId, meta),
-  search: (q) => ipcRenderer.invoke('search', q),
-  searchCustom: (q) => ipcRenderer.invoke('search-custom', q),
   searchAll: (q, filter) => ipcRenderer.invoke('search-all', q, filter),
   openArtist: (id) => ipcRenderer.invoke('open-artist', id),
   openAlbum: (id) => ipcRenderer.invoke('open-album', id),
@@ -54,20 +52,48 @@ contextBridge.exposeInMainWorld('lunar', {
   moveQueueFront: (videoId) => ipcRenderer.invoke('queue:move-front', videoId),
   clearCustomQueue: () => ipcRenderer.invoke('queue:clear'),
   miniMode: () => ipcRenderer.invoke('window:mini-mode'),
-  onMiniMode: (cb) => ipcRenderer.on('mini-mode-changed', (_e, m) => cb(m)),
+  onMiniMode: (cb) => {
+    const fn = (_e, m) => cb(m);
+    ipcRenderer.on('mini-mode-changed', fn);
+    return () => ipcRenderer.removeListener('mini-mode-changed', fn);
+  },
   setVideoMode: (on) => ipcRenderer.send('video-mode', on),
   setVideoBounds: (b) => ipcRenderer.send('video-bounds', b),
   minimize: () => ipcRenderer.send('win:minimize'),
   toggleMaximize: () => ipcRenderer.send('win:toggle-maximize'),
   close: () => ipcRenderer.send('win:close'),
-  onState: (cb) => ipcRenderer.on('player-state', (_e, s) => cb(s)),
-  onVisualizer: (cb) => ipcRenderer.on('visualizer-levels', (_e, lv) => cb(lv)),
+  onState: (cb) => {
+    const fn = (_e, s) => cb(s);
+    ipcRenderer.on('player-state', fn);
+    return () => ipcRenderer.removeListener('player-state', fn);
+  },
+  onVisualizer: (cb) => {
+    const fn = (_e, lv) => cb(lv);
+    ipcRenderer.on('visualizer-levels', fn);
+    return () => ipcRenderer.removeListener('visualizer-levels', fn);
+  },
   setVizActive: (on) => ipcRenderer.invoke('viz-active', on),
   setSleepTimerMinutes: (m) => ipcRenderer.invoke('sleep-timer:set-minutes', m),
   setSleepTimerTrackEnd: () => ipcRenderer.invoke('sleep-timer:set-track-end'),
   clearSleepTimer: () => ipcRenderer.invoke('sleep-timer:clear'),
-  onSleepTimer: (cb) => ipcRenderer.on('sleep-timer-state', (_e, s) => cb(s)),
-  onNextUp: (cb) => ipcRenderer.on('next-up-show', (_e, info) => cb(info)),
-  onMode: (cb) => ipcRenderer.on('mode-changed', (_e, m) => cb(m)),
-  onDownloadProgress: (cb) => ipcRenderer.on('download-progress', (_e, p) => cb(p))
+  onSleepTimer: (cb) => {
+    const fn = (_e, s) => cb(s);
+    ipcRenderer.on('sleep-timer-state', fn);
+    return () => ipcRenderer.removeListener('sleep-timer-state', fn);
+  },
+  onNextUp: (cb) => {
+    const fn = (_e, info) => cb(info);
+    ipcRenderer.on('next-up-show', fn);
+    return () => ipcRenderer.removeListener('next-up-show', fn);
+  },
+  onMode: (cb) => {
+    const fn = (_e, m) => cb(m);
+    ipcRenderer.on('mode-changed', fn);
+    return () => ipcRenderer.removeListener('mode-changed', fn);
+  },
+  onDownloadProgress: (cb) => {
+    const fn = (_e, p) => cb(p);
+    ipcRenderer.on('download-progress', fn);
+    return () => ipcRenderer.removeListener('download-progress', fn);
+  }
 });

@@ -69,7 +69,21 @@ let savedSearchScroll = 0;
 let savedSearchQuery = '';
 let navSeq = 0;
 let panelSeq = 0;
+let modalSeq = 0;
 let pendingOptimisticId = '';
+let pendingOptimisticAt = 0;
+let settingsSaveTimer = null;
+let pendingSettingsPatch = {};
+function mergeSettings(next) {
+  if (!next || typeof next !== 'object') return currentSettings;
+  if (currentSettings && typeof currentSettings === 'object') Object.assign(currentSettings, next);
+  else currentSettings = { ...next };
+  return currentSettings;
+}
+function pageScrollKey(nav) {
+  if (!nav || nav.type !== 'page') return '';
+  return `${nav.kind || ''}:${nav.id || ''}`;
+}
 
 function fmt(sec) {
   if (!isFinite(sec) || sec < 0) sec = 0;
@@ -137,7 +151,7 @@ function applyTheme(mode) {
 themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
-// Reduced motion is an app setting (default on), independent of the OS.
+// Reduced motion is an app setting (default off), independent of the OS.
 let reduceMotionSetting = false;
 function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
@@ -181,17 +195,19 @@ function vizLoop() {
   }
 }
 function syncVizState() {
-  const on = visualizerSetting && !reduceMotionSetting;
-  document.body.classList.toggle('viz-on', on);
-  if (on) {
+  const active = visualizerSetting && !reduceMotionSetting && document.body.classList.contains('expanded');
+  document.body.classList.toggle('viz-on', visualizerSetting && !reduceMotionSetting);
+  if (active) {
     if (!vizRaf) vizLoop();
   } else {
     if (vizRaf) cancelAnimationFrame(vizRaf);
     vizRaf = null;
-    vizTarget = { bass: 0, level: 0 };
-    vizCurrent = { bass: 0, level: 0 };
-    vizSamples.length = 0;
-    setVizVars(0, 0);
+    if (!visualizerSetting || reduceMotionSetting) {
+      vizTarget = { bass: 0, level: 0 };
+      vizCurrent = { bass: 0, level: 0 };
+      vizSamples.length = 0;
+      setVizVars(0, 0);
+    }
   }
 }
 function applyVisualizer(on) {
@@ -226,9 +242,8 @@ function applyVizParams(st) {
   if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
   if (st.vizColorMode === 'gaming' || st.vizColorMode === 'accent' || st.vizColorMode === 'custom') vizColorMode = st.vizColorMode;
   if (st.vizStyle === 'wave' || st.vizStyle === 'bars') vizStyle = st.vizStyle;
-  if (typeof st.vizCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(st.vizCustomColor)) {
-    vizCustomColor = [1, 3, 5].map((i) => parseInt(st.vizCustomColor.slice(i, i + 2), 16));
-  }
+  const rgb = parseHexRgb(st.vizCustomColor);
+  if (rgb) vizCustomColor = rgb;
 }
 const VIZ_BANDS = 48;
 function vizResample(src) {
@@ -256,7 +271,6 @@ const vizCanvas = document.getElementById('vizCanvas');
 const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
 let vizBandCurrent = new Float32Array(VIZ_BANDS);
 let vizSmooth = new Float32Array(VIZ_BANDS);
-let vizSmoothTmp = new Float32Array(VIZ_BANDS);
 // cava core state (cavacore.c): gravity fall, integral memory, peak.
 let vizMem = new Float32Array(VIZ_BANDS);
 let vizPeak = new Float32Array(VIZ_BANDS);
@@ -264,7 +278,6 @@ let vizFall = new Float32Array(VIZ_BANDS);
 let vizPrevOut = new Float32Array(VIZ_BANDS);
 let vizAutosens = 1;
 let vizSensInit = true;
-let vizGhosts = [];
 let vizParticles = [];
 let vizCanvasW = 0;
 let vizCanvasH = 0;
@@ -368,8 +381,6 @@ function drawVizCanvas(dtMs) {
     vizTarget.bass = Math.min(1, bassSum / 4);
     vizTarget.level = Math.min(1, levelSum / VIZ_BANDS);
   }
-  vizGhosts.push(Float32Array.from(vizSmooth));
-  if (vizGhosts.length > 12) vizGhosts.shift();
   const rgb = document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250';
   const ctx = vizCtx;
   ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
@@ -546,11 +557,14 @@ function applyLyricsSize(px) {
   const v = Math.max(12, Math.min(22, Number(px) || 15));
   document.documentElement.style.setProperty('--lyrics-size', `${v}px`);
 }
+function parseHexRgb(hex) {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+}
 function applyManualAccent(hex) {
-  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return;
+  const [r, g, b] = rgb;
   const root = document.documentElement.style;
   root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
   root.setProperty('--accent', `rgb(${r}, ${g}, ${b})`);
@@ -583,7 +597,17 @@ function rejectArtwork(bad) {
 els.art.addEventListener('load', () => {
   // i.ytimg.com serves a 120x90 "three dots" placeholder for missing
   // thumbnail sizes; never let it stand in for real artwork.
-  if (els.art.naturalWidth === 120 && els.art.naturalHeight === 90) rejectArtwork(els.art.src);
+  const img = els.art;
+  if (img.naturalWidth === 120 && img.naturalHeight === 90) {
+    rejectArtwork(img.src);
+    return;
+  }
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    // Frame follows the actual image aspect so object-fit: cover
+    // never crops the thumbnail (4:3 thumbs included).
+    els.artStage.style.setProperty('--art-aspect', `${img.naturalWidth} / ${img.naturalHeight}`);
+    document.body.classList.toggle('video-track', img.naturalWidth / img.naturalHeight > 1.2);
+  }
 });
 els.art.addEventListener('error', () => {
   if (els.art.src) rejectArtwork(els.art.src);
@@ -610,12 +634,12 @@ function updateSeekFill(pct) {
       const from = pts[i], to = pts[i + 1];
       const mid = (from + to) / 2;
       const color = mid <= clampPct ? 'var(--accent)'
-        : (mid >= aPct && mid <= bPct ? segColor : 'rgba(255,255,255,.16)');
+        : (mid >= aPct && mid <= bPct ? segColor : 'var(--seek-track)');
       stops.push(`${color} ${from}% ${to}%`);
     }
     bg = `linear-gradient(90deg, ${stops.join(', ')})`;
   } else {
-    bg = `linear-gradient(90deg, var(--accent) ${pct}%, rgba(255,255,255,.16) ${pct}%)`;
+    bg = `linear-gradient(90deg, var(--accent) ${pct}%, var(--seek-track) ${pct}%)`;
   }
   els.seek.style.setProperty('--seek-fill', bg);
 }
@@ -675,6 +699,7 @@ function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
+  syncVizState();
   window.lunar.setVizActive(true).catch(() => {});
   if (currentTrackKind === 'video') setTimeout(() => setVideoMode(true), 60);
 }
@@ -687,6 +712,7 @@ function closeExpanded() {
     expandedCloseTimer = null;
     document.body.classList.remove('expanded', 'closing', 'theater');
     syncTheaterBtn();
+    syncVizState();
     if (expandedMedia === 'video') setVideoMode(false);
   }, dur);
 }
@@ -747,21 +773,18 @@ function setView(name) {
   if (name === 'player') { openExpanded(); return; }
   closeExpanded();
   if (currentView === 'page') {
-    savedPageScrolls.set(els.pageTitle.textContent, els.pageSections.scrollTop);
+    const key = pageScrollKey(currentNav);
+    if (key) savedPageScrolls.set(key, els.pageSections.scrollTop);
   }
   if (currentView === 'search') {
     savedSearchScroll = els.searchList.scrollTop;
     savedSearchQuery = lastQuery;
   }
   currentView = name;
-  document.body.classList.toggle('browsing', name !== 'player');
-  if (name === 'player') setNav('');
+  document.body.classList.toggle('browsing', true);
   if (name === 'search') setNav('search');
   for (const [key, el] of Object.entries(VIEWS)) el.hidden = key !== name;
-  if (name !== 'player' && expandedMedia === 'video') setVideoMode(false);
-  if (name === 'player' && currentTrackKind === 'video') {
-    setTimeout(() => setVideoMode(true), 60);
-  }
+  if (expandedMedia === 'video') setVideoMode(false);
   updateNavButtons();
 }
 function setVideoMode(on) {
@@ -774,13 +797,6 @@ function setVideoMode(on) {
     b.classList.toggle('active', b.dataset.media === expandedMedia);
   });
   window.lunar.setVideoMode(on);
-  if (on) requestAnimationFrame(sendVideoBounds);
-}
-function sendVideoBounds() {
-  const r = els.art.getBoundingClientRect();
-  if (r.width > 10 && r.height > 10) {
-    window.lunar.setVideoBounds({ x: r.x, y: r.y, width: r.width, height: r.height });
-  }
 }
 function pushCurrentNav() {
   viewStack.push({ ...currentNav });
@@ -823,7 +839,8 @@ async function restoreNav(entry) {
       playlist: () => window.lunar.openPlaylist(entry.id),
       queue: () => window.lunar.getQueue(entry.id),
       settings: async () => {
-        currentSettings = await window.lunar.getSettings();
+        const st = await window.lunar.getSettings().catch(() => null);
+        mergeSettings(st);
         return { ok: true, page: { title: '設定', subtitle: '', thumbnail: '', kind: 'settings', sections: [] } };
       }
     };
@@ -862,7 +879,9 @@ function hiResThumb(url, size = 1200) {
 function optimisticPlay(item) {
   if (!item || !item.id) return;
   clearABLoop();
+  currentVideoId = item.id;
   pendingOptimisticId = item.id;
+  pendingOptimisticAt = Date.now();
   pendingOptimisticKind = item.kind || 'song';
   currentTrackKind = pendingOptimisticKind;
   document.body.classList.toggle('video-track', pendingOptimisticKind === 'video');
@@ -893,11 +912,13 @@ function optimisticPlay(item) {
     // Provisional artwork shows instantly in the expanded frame. For
     // video tracks the same full-frame image is kept after loading, so
     // nothing changes size or crop when the real artwork arrives.
+    currentArtwork = optimisticThumbUrl;
     els.art.src = optimisticThumbUrl;
     document.body.classList.add('has-art');
     applyAccentFromArtwork(optimisticThumbUrl);
     setBlurArtwork(optimisticThumbUrl);
   } else {
+    currentArtwork = '';
     els.art.removeAttribute('src');
     document.body.classList.remove('has-art');
   }
@@ -1031,13 +1052,13 @@ function openContextMenu(item, anchor, pos) {
     const copied = await copyTextToClipboard(url);
     setDownloadStatus(copied ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: copied });
   });
+  const mh = menu.offsetHeight || 240;
   if (pos) {
-    const mh = menu.offsetHeight || 240;
     menu.style.left = `${Math.max(8, Math.min(pos.x, window.innerWidth - 230))}px`;
     menu.style.top = `${Math.max(8, Math.min(pos.y, window.innerHeight - mh - 8))}px`;
   } else {
     const r = anchor.getBoundingClientRect();
-    menu.style.top = `${r.bottom + 6}px`;
+    menu.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - mh - 8))}px`;
     menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 230))}px`;
   }
 }
@@ -1054,11 +1075,18 @@ document.addEventListener('click', (e) => {
 
 /* ---------------- modal ---------------- */
 function openModal(title) {
+  modalSeq++;
   els.modalTitle.textContent = title || '';
   els.modalBody.textContent = '';
   els.modalOverlay.hidden = false;
 }
-function closeModal() { capturingKeyAction = null; els.modalOverlay.hidden = true; }
+function closeModal() {
+  modalSeq++;
+  capturingKeyAction = null;
+  keySettingsStatusEl = null;
+  keySettingsRenderRows = null;
+  els.modalOverlay.hidden = true;
+}
 els.modalClose.addEventListener('click', closeModal);
 els.modalOverlay.addEventListener('click', (e) => { if (e.target === els.modalOverlay) closeModal(); });
 function modalStatus(parent, text) {
@@ -1221,11 +1249,13 @@ function openPlaylistCreateModal(prefillVideoId, prefillMeta) {
 }
 async function openPlaylistPicker(item) {
   openModal('プレイリストに追加');
+  const seq = modalSeq;
   const body = els.modalBody;
   const status = modalStatus(body, '読み込み中…');
   const list = document.createElement('div');
   body.appendChild(list);
   const playlists = await refreshMyPlaylists();
+  if (seq !== modalSeq || els.modalOverlay.hidden) return;
   status.remove();
   if (!playlists.length) {
     const p = document.createElement('p');
@@ -1381,23 +1411,30 @@ function applyKeyBindings(bindings) {
 }
 function openShortcutsModal() {
   openModal('キーボードショートカット');
-  const rows = KEY_ACTIONS.map((a) => {
-    const binds = bindingFor(a.id);
-    const keys = binds.length ? binds.map((d) => `<kbd>${displayKey(d)}</kbd>`).join('') : '—（未設定）';
-    return [a.label, keys];
-  });
-  rows.push(['検索にフォーカス（固定）', '<kbd>Ctrl/⌘ K</kbd>']);
-  rows.push(['戻る／進む', '<kbd>Alt ←</kbd><kbd>Alt →</kbd>']);
-  rows.push(['マウスサイドボタン', '戻る／進む']);
-  rows.push(['閉じる', '<kbd>Esc</kbd>']);
+  const appendKbdList = (td, tokens, fallbackText) => {
+    if (!tokens || !tokens.length) { td.textContent = fallbackText || '—（未設定）'; return; }
+    for (const tok of tokens) {
+      const k = document.createElement('kbd');
+      k.textContent = tok;
+      td.appendChild(k);
+    }
+  };
+  const rows = KEY_ACTIONS.map((a) => ({
+    label: a.label,
+    tokens: bindingFor(a.id).map((d) => displayKey(d))
+  }));
+  rows.push({ label: '検索にフォーカス（固定）', tokens: ['Ctrl/⌘ K'] });
+  rows.push({ label: '戻る／進む', tokens: ['Alt ←', 'Alt →'] });
+  rows.push({ label: 'マウスサイドボタン', tokens: null, fallback: '戻る／進む' });
+  rows.push({ label: '閉じる', tokens: ['Esc'] });
   const table = document.createElement('table');
   table.className = 'shortcut-table';
-  for (const [label, keys] of rows) {
+  for (const r of rows) {
     const tr = document.createElement('tr');
     const td1 = document.createElement('td');
-    td1.textContent = label;
+    td1.textContent = r.label;
     const td2 = document.createElement('td');
-    td2.innerHTML = keys;
+    appendKbdList(td2, r.tokens, r.fallback);
     tr.append(td1, td2);
     table.appendChild(tr);
   }
@@ -1611,28 +1648,7 @@ function makeRow(item, index, opts = {}) {
   title.textContent = item.title;
   const sub = document.createElement('span');
   sub.className = 'r-sub';
-  const linkParts = [];
-  if (item.artistId && item.artistName) linkParts.push({ text: item.artistName, fn: () => openItem({ kind: 'artist', id: item.artistId }) });
-  if (item.albumId && item.albumName) linkParts.push({ text: item.albumName, fn: () => openItem({ kind: 'album', id: item.albumId }) });
-  if (linkParts.length) {
-    const rest = (item.subtitle || '').split(' • ').filter((t) => t && !linkParts.some((p) => p.text === t));
-    const segTexts = [...linkParts.map((p) => p.text), ...rest];
-    segTexts.forEach((txt, idx) => {
-      const part = linkParts[idx];
-      if (part && txt === part.text) {
-        const link = document.createElement('span');
-        link.className = 'sub-link';
-        link.textContent = txt;
-        link.addEventListener('click', (e) => { e.stopPropagation(); part.fn(); });
-        sub.appendChild(link);
-      } else {
-        sub.appendChild(document.createTextNode(txt));
-      }
-      if (idx < segTexts.length - 1) sub.appendChild(document.createTextNode(' • '));
-    });
-  } else {
-    sub.textContent = item.subtitle || item.kind || '';
-  }
+  fillSubtitleSegments(sub, item, false);
   meta.append(title, sub);
   btn.appendChild(meta);
   if (item.kind !== 'song' && item.kind !== 'video') {
@@ -1670,7 +1686,7 @@ function makeRow(item, index, opts = {}) {
     openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
   });
   btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openItem(item); }
   });
   return btn;
 }
@@ -1709,7 +1725,7 @@ function makeCard(item, index) {
     openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
   });
   btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openItem(item); }
   });
   return btn;
 }
@@ -1831,10 +1847,12 @@ function homeSecKey(sec) {
 }
 function stopHomeMore() {
   if (homeMoreObserver) { homeMoreObserver.disconnect(); homeMoreObserver = null; }
+  homeMoreLoading = false;
   homeHasMore = false;
 }
 function setupHomeMore(page) {
   stopHomeMore();
+  const setupNavSeq = navSeq;
   homeSeenSectionKeys = new Set((page.sections || []).map(homeSecKey));
   homeHasMore = !!page.hasMore;
   if (!homeHasMore) return;
@@ -1846,6 +1864,7 @@ function setupHomeMore(page) {
     homeMoreLoading = true;
     try {
       const res = await window.lunar.getHomeMore();
+      if (setupNavSeq !== navSeq) return;
       if (res && res.ok) {
         const fresh = (res.sections || []).filter((s) => {
           const k = homeSecKey(s);
@@ -1858,10 +1877,15 @@ function setupHomeMore(page) {
       } else {
         homeHasMore = false;
       }
-    } catch { homeHasMore = false; }
+    } catch {
+      if (setupNavSeq !== navSeq) return;
+      homeHasMore = false;
+    } finally {
+      if (setupNavSeq === navSeq) homeMoreLoading = false;
+    }
+    if (setupNavSeq !== navSeq) return;
     if (homeHasMore) els.pageSections.appendChild(sentinel);
     else sentinel.remove();
-    homeMoreLoading = false;
   }, { root: els.pageSections, rootMargin: '800px' });
   homeMoreObserver.observe(sentinel);
 }
@@ -1872,22 +1896,22 @@ function greeting() {
   return 'こんばんは';
 }
 function restorePageScroll() {
-  const saved = savedPageScrolls.get(els.pageTitle.textContent);
+  const saved = savedPageScrolls.get(pageScrollKey(currentNav));
   if (saved) els.pageSections.scrollTop = saved;
 }
 function renderSettingsPage() {
   const st = currentSettings || { eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true, fadeInSec: 0, outputDeviceId: '' };
   els.pageSections.textContent = '';
-  let saveTimer = null;
   const save = (patch) => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      const next = await window.lunar.setSettings(patch);
-      // Keep object identity: settings controls close over `currentSettings`;
-      // replacing it would detach their captured references after first save.
-      if (next && currentSettings && typeof currentSettings === 'object') Object.assign(currentSettings, next);
-      else currentSettings = next;
-      if (patch && patch.theme) applyTheme(patch.theme);
+    Object.assign(pendingSettingsPatch, patch || {});
+    if (patch && patch.theme) applyTheme(patch.theme);
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = setTimeout(async () => {
+      const mergedPatch = pendingSettingsPatch;
+      pendingSettingsPatch = {};
+      settingsSaveTimer = null;
+      const next = await window.lunar.setSettings(mergedPatch).catch(() => null);
+      mergeSettings(next);
     }, 200);
   };
   const group = (title) => {
@@ -2211,6 +2235,7 @@ function renderLibraryFilter(kind, restore) {
   renderSections(els.pageSections, [{ title: '', items }], { cards: true, grid: true });
   if (restore) restorePageScroll();
 }
+let pageShuffleTimer = null;
 function renderPage(page) {
   setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'settings' ? 'settings' : '');
   els.pageHero.classList.toggle('artist-hero', page.kind === 'artist');
@@ -2236,9 +2261,14 @@ function renderPage(page) {
     };
     els.pageShuffle.hidden = false;
     els.pageShuffle.onclick = () => {
+      const id = page.playAll.id;
+      if (pageShuffleTimer) clearTimeout(pageShuffleTimer);
       optimisticPlay(page.playAll);
-      window.lunar.playVideo(page.playAll.id, page.playAll.playlistId || '', page.playAll);
-      setTimeout(() => window.lunar.shuffle(), 2600);
+      window.lunar.playVideo(id, page.playAll.playlistId || '', page.playAll);
+      pageShuffleTimer = setTimeout(() => {
+        pageShuffleTimer = null;
+        if (currentVideoId === id) window.lunar.shuffle();
+      }, 2600);
     };
   } else {
     els.pagePlayAll.hidden = true;
@@ -2309,6 +2339,9 @@ function renderPage(page) {
         libraryItems.push({ kind: 'playlist', id: lp.id, title: lp.title, thumbnail: lp.thumbnail || '', subtitle: 'プレイリスト' });
       }
     }
+    els.libraryChips.querySelectorAll('.chip[data-kind]').forEach((c) => {
+      c.classList.toggle('active', c.dataset.kind === 'all');
+    });
     renderLibraryFilter('all', true);
     return;
   }
@@ -2356,14 +2389,14 @@ async function openPage(title, factory, opts = {}) {
   els.pageSections.textContent = '';
   els.pageStatus.textContent = '';
   renderSkeletons(els.pageSections, 6);
-  const res = await factory();
+  const res = await factory().catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
   if (seq !== navSeq) return;
-  if (!res.ok) {
-    if (res.needsLogin) {
+  if (!res || !res.ok) {
+    if (res && res.needsLogin) {
       els.pageStatus.textContent = 'ログインが必要です。公式ページでログインしてから戻ってきてください。';
       window.lunar.setMode('browse');
     } else {
-      els.pageStatus.textContent = `読み込みに失敗しました: ${res.error || '不明なエラー'}`;
+      els.pageStatus.textContent = `読み込みに失敗しました: ${(res && res.error) || '不明なエラー'}`;
     }
     return;
   }
@@ -2373,9 +2406,9 @@ async function openPage(title, factory, opts = {}) {
 
 /* ---------------- search ---------------- */
 const KIND_LABELS = { song: '曲', video: 'ビデオ', artist: 'アーティスト', album: 'アルバム', playlist: 'プレイリスト' };
-function fillSubtitleSegments(el, item) {
+function fillSubtitleSegments(el, item, includeDuration = true) {
   const segments = (item.subtitle || '').split(' • ').map((s) => s.trim()).filter(Boolean);
-  if (item.duration && !segments.includes(item.duration)) segments.push(item.duration);
+  if (includeDuration && item.duration && !segments.includes(item.duration)) segments.push(item.duration);
   if (!segments.length) {
     el.textContent = item.kind || '';
     return;
@@ -2528,10 +2561,10 @@ async function doSearch(q, filter) {
   });
   els.searchStatus.textContent = '';
   renderSkeletons(els.searchList, 8);
-  const res = await window.lunar.searchAll(q, filter);
+  const res = await window.lunar.searchAll(q, filter).catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
   if (seq !== navSeq) return;
-  if (!res.ok) {
-    els.searchStatus.textContent = `検索に失敗しました: ${res.error}（Browse表示で公式検索も使えます）`;
+  if (!res || !res.ok) {
+    els.searchStatus.textContent = `検索に失敗しました: ${(res && res.error) || '不明なエラー'}（Browse表示で公式検索も使えます）`;
     return;
   }
   const total = renderSearchAll(res.data);
@@ -2641,7 +2674,6 @@ async function showSuggestions() {
   const q = els.searchInput.value.trim();
   const panel = els.searchSuggest;
   panel.textContent = '';
-  panel.hidden = false;
   if (!q) {
     const recents = currentSettings && currentSettings.recordSearchHistory === false ? [] : recentSearches();
     if (recents.length) {
@@ -2661,23 +2693,26 @@ async function showSuggestions() {
         icon: '◷',
         onDelete: () => deleteRecentSearch(term)
       })));
+      panel.hidden = false;
+    } else {
+      panel.hidden = true;
     }
     try {
       if (!(currentSettings && currentSettings.showRecentPlays === false)) {
-      const h = await window.lunar.getHistory();
-      if (seq !== suggestSeq) return;
-      const items = ((h.page && h.page.sections && h.page.sections[0] && h.page.sections[0].items) || []).slice(0, 5);
-      if (items.length) {
-        panel.appendChild(suggestLabel('最近再生した曲'));
-        items.forEach((it) => panel.appendChild(suggestRow(it.title, it.subtitle || '', it.thumbnail, () => {
-          hideSuggestions();
-          optimisticPlay(it);
-          window.lunar.playVideo(it.id, it.playlistId || '', serializeQueueItem(it));
-        })));
-      }
+        const h = await window.lunar.getHistory();
+        if (seq !== suggestSeq) return;
+        const items = ((h.page && h.page.sections && h.page.sections[0] && h.page.sections[0].items) || []).slice(0, 5);
+        if (items.length) {
+          panel.appendChild(suggestLabel('最近再生した曲'));
+          items.forEach((it) => panel.appendChild(suggestRow(it.title, it.subtitle || '', it.thumbnail, () => {
+            hideSuggestions();
+            optimisticPlay(it);
+            window.lunar.playVideo(it.id, it.playlistId || '', serializeQueueItem(it));
+          })));
+        }
       }
     } catch { /* history unavailable */ }
-    if (!panel.children.length) panel.hidden = true;
+    panel.hidden = !panel.children.length;
     return;
   }
   const res = await window.lunar.searchSuggestions(q).catch(() => ({ suggestions: [], rich: [] }));
@@ -2690,6 +2725,7 @@ async function showSuggestions() {
     hideSuggestions();
     openItem(item);
   })));
+  panel.hidden = false;
 }
 els.searchInput.addEventListener('focus', () => showSuggestions());
 els.searchInput.addEventListener('input', () => {
@@ -2709,13 +2745,10 @@ els.mediaToggle.addEventListener('click', (e) => {
   if (!b) return;
   setVideoMode(b.dataset.media === 'video');
 });
-window.addEventListener('resize', () => {
-  if (expandedMedia === 'video') sendVideoBounds();
-});
 els.libraryChips.addEventListener('click', (e) => {
   const chip = e.target.closest('.chip');
-  if (!chip) return;
-  els.libraryChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
+  if (!chip || !chip.dataset.kind) return;
+  els.libraryChips.querySelectorAll('.chip[data-kind]').forEach((c) => c.classList.toggle('active', c === chip));
   renderLibraryFilter(chip.dataset.kind);
 });
 /* ---------------- playback state ---------------- */
@@ -2755,11 +2788,12 @@ function openSidePanelShell(type, title) {
   els.sidePanelStatus.textContent = '';
   syncPanelBtnStates();
 }
-function updateLyricsActive(force) {
+function updateLyricsActive(force, posSec) {
   if (panelType !== 'lyrics' || !panelLyricsSynced || !panelLyricsSynced.length) return;
+  const cur = posSec != null ? posSec : currentTimeSec;
   let idx = -1;
   for (let i = 0; i < panelLyricsSynced.length; i++) {
-    if (panelLyricsSynced[i].t <= currentTimeSec) idx = i;
+    if (panelLyricsSynced[i].t <= cur) idx = i;
     else break;
   }
   if (idx < 0) idx = 0;
@@ -2867,12 +2901,15 @@ async function queueDragPointerDown(e) {
   // In guest (official) queue mode there is no custom queue yet:
   // seed one from the displayed rows so dragging works there too.
   if (!lastQueueCustomActive && lastQueueRows.length) {
-    try {
-      panelQueue = await window.lunar.setCustomQueue({ items: lastQueueRows.slice(), index: panelCurrentIndex });
-      lastQueueCustomActive = true;
-    } catch { /* keep dragging against panelQueue as-is */ }
-    st.currentId = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
-    st.fromIndex = Number(row.dataset.cidx);
+    st.seedPromise = (async () => {
+      try {
+        panelQueue = await window.lunar.setCustomQueue({ items: lastQueueRows.slice(), index: panelCurrentIndex });
+        lastQueueCustomActive = true;
+      } catch { /* keep dragging against panelQueue as-is */ }
+      st.currentId = panelQueue.items[panelQueue.index] && panelQueue.items[panelQueue.index].id;
+      st.fromIndex = Number(row.dataset.cidx);
+    })();
+    await st.seedPromise;
   }
 }
 function queueDragMove(e) {
@@ -2928,10 +2965,11 @@ async function queueDragUp() {
   const placeholder = st.placeholder;
   const row = st.row;
   const wrap = st.wrap;
-  const fromIndex = st.fromIndex;
   queueDragState = null;
   queueDragActive = false;
   setTimeout(() => document.removeEventListener('click', st.suppressClick, true), 80);
+  if (st.seedPromise) await st.seedPromise;
+  const fromIndex = st.fromIndex;
   if (!wasDragging) {
     if (queueRerenderPending) { queueRerenderPending = false; renderQueuePanelContent(); }
     return;
@@ -2955,7 +2993,13 @@ async function queueDragUp() {
     return;
   }
   items.splice(finalIdx, 0, moved);
-  const newIndex = st.currentId ? items.findIndex((i) => i.id === st.currentId) : panelQueue.index;
+  const oldIndex = panelQueue.index;
+  let newIndex = oldIndex;
+  if (oldIndex >= 0) {
+    if (oldIndex === fromIndex) newIndex = finalIdx;
+    else if (fromIndex < oldIndex && finalIdx >= oldIndex) newIndex = oldIndex - 1;
+    else if (fromIndex > oldIndex && finalIdx <= oldIndex) newIndex = oldIndex + 1;
+  }
   // Commit in place: drop the dragged row where the placeholder is
   // instead of re-rendering the whole list (no refresh/flicker).
   if (placeholder && placeholder.parentNode === wrap) placeholder.replaceWith(row);
@@ -2965,6 +3009,9 @@ async function queueDragUp() {
   let pos = 0;
   for (const el of wrap.querySelectorAll('.search-row')) {
     el.dataset.cidx = String(pos);
+    el.classList.toggle('q-played', newIndex >= 0 && pos < newIndex);
+    const idxEl = el.querySelector('.q-index');
+    if (idxEl) idxEl.textContent = String(pos + 1).padStart(2, '0');
     pos++;
   }
   try {
@@ -3070,6 +3117,7 @@ async function renderQueuePanelContent() {
     if (sig === lastQueueSig && hasContent && !queueFlashId && !scrollToCurrent) return;
     lastQueueSig = sig;
     const box = document.createElement('div');
+    box.className = 'section-block';
     const info = renderUnifiedQueue(box, rows, currentIndex, customActive);
     els.sidePanelBody.textContent = '';
     els.sidePanelBody.appendChild(box);
@@ -3085,10 +3133,10 @@ async function renderQueuePanelContent() {
     els.sidePanelBody.appendChild(skel);
     renderSkeletons(skel, 6);
   }
-  const res = await window.lunar.getQueue(currentVideoId);
+  const res = await window.lunar.getQueue(currentVideoId).catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
   if (seq !== panelSeq || panelType !== 'queue') return;
-  if (!res.ok) {
-    els.sidePanelStatus.textContent = `読み込みに失敗しました: ${res.error}`;
+  if (!res || !res.ok) {
+    els.sidePanelStatus.textContent = `読み込みに失敗しました: ${(res && res.error) || '不明なエラー'}`;
     return;
   }
   const official = (res.page.sections || []).flatMap((s) => s.items || []);
@@ -3110,6 +3158,7 @@ async function openQueuePanel() {
     if (qs && Array.isArray(qs.items)) panelQueue = qs;
     if (panelQueue.items.length) {
       const box = document.createElement('div');
+      box.className = 'section-block';
       els.sidePanelBody.appendChild(box);
       const info = renderUnifiedQueue(box, panelQueue.items, panelQueue.index, panelQueue.index >= 0);
       if (info && info.currentRow) {
@@ -3124,50 +3173,47 @@ async function openQueuePanel() {
   queueScrollToCurrentPending = true;
   renderQueuePanelContent();
 }
-async function openLyricsPanel() {
-  if (panelType === 'lyrics') { closeSidePanel(); return; }
+function renderLyricsLines(lines) {
+  els.sidePanelBody.textContent = '';
+  for (const line of lines) {
+    const p = document.createElement('div');
+    p.className = 'lyric-line';
+    p.textContent = line;
+    els.sidePanelBody.appendChild(p);
+  }
+  if (!lines.length) els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
+}
+async function openLyricsPanel(forceOpen) {
+  if (!forceOpen && panelType === 'lyrics') { closeSidePanel(); return; }
   const seq = ++panelSeq;
   openSidePanelShell('lyrics', 'Lyrics');
   if (!currentVideoId) {
     els.sidePanelStatus.textContent = '曲を再生してください';
     els.sidePanelBody.textContent = '';
     panelLyricsLines = [];
+    panelLyricsSynced = null;
     return;
   }
   if (lastLyricsId === currentVideoId && panelLyricsLines.length) {
-    // Body may currently show the queue; re-render cached lines.
-    els.sidePanelBody.textContent = '';
-    const cachedLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines;
-    for (const line of cachedLines) {
-      const p = document.createElement('div');
-      p.className = 'lyric-line';
-      p.textContent = line;
-      els.sidePanelBody.appendChild(p);
-    }
+    renderLyricsLines(panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines);
     updateLyricsActive(true);
     return;
   }
   renderLyricsSkeleton();
-  const res = await window.lunar.getLyrics(currentVideoId, currentTitleText, currentArtistText, currentDurationSec);
+  const res = await window.lunar.getLyrics(currentVideoId, currentTitleText, currentArtistText, currentDurationSec)
+    .catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
   if (seq !== panelSeq || panelType !== 'lyrics') return;
-  if (!res.ok) {
-    els.sidePanelStatus.textContent = `歌詞の取得に失敗しました: ${res.error}`;
+  if (!res || !res.ok) {
+    els.sidePanelStatus.textContent = `歌詞の取得に失敗しました: ${(res && res.error) || '不明なエラー'}`;
     els.sidePanelBody.textContent = '';
     return;
   }
-  panelLyricsLines = res.lines;
+  panelLyricsLines = res.lines || [];
   panelLyricsSynced = res.synced && res.synced.length ? res.synced : null;
   lastLyricsId = currentVideoId;
   lastActiveLineIdx = -1;
-  els.sidePanelBody.textContent = '';
-  const displayLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : res.lines;
-  for (const line of displayLines) {
-    const p = document.createElement('div');
-    p.className = 'lyric-line';
-    p.textContent = line;
-    els.sidePanelBody.appendChild(p);
-  }
-  if (!displayLines.length) els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
+  const displayLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines;
+  renderLyricsLines(displayLines);
   lyricsManualAt = 0;
   updateLyricsActive(true);
 }
@@ -3179,7 +3225,13 @@ function showToast(s) {
   if (currentSettings && currentSettings.toastEnabled === false) return;
   els.toastTitle.textContent = s.title || '';
   els.toastArtist.textContent = s.artist || '';
-  if (s.artwork) els.toastArt.src = s.artwork;
+  if (s.artwork) {
+    els.toastArt.src = s.artwork;
+    els.toastArt.hidden = false;
+  } else {
+    els.toastArt.removeAttribute('src');
+    els.toastArt.hidden = true;
+  }
   els.trackToast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { els.trackToast.hidden = true; }, 4500);
@@ -3191,15 +3243,25 @@ function fmtSpeed(r) {
 
 window.lunar.onState((s) => {
   if (!s) return;
+  if (pendingOptimisticId && Date.now() - pendingOptimisticAt > 8000) {
+    pendingOptimisticId = '';
+  }
   const prevVideoIdForState = currentVideoId;
-  if (s.videoId) currentVideoId = s.videoId;
-  if (s.videoId && s.videoId !== lastToastId) {
+  const staleForPending = !!pendingOptimisticId && s.videoId !== pendingOptimisticId;
+  if (s.videoId && !staleForPending) currentVideoId = s.videoId;
+  if (s.videoId && !staleForPending && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
+    lastLyricsId = '';
+    panelLyricsSynced = null;
+    panelLyricsLines = [];
+    lastActiveLineIdx = -1;
     if (abLoop) clearABLoop();
     if (panelType === 'queue') {
       queueScrollToCurrentPending = true;
       renderQueuePanelContent();
+    } else if (panelType === 'lyrics') {
+      openLyricsPanel(true);
     }
     // On auto-advance the first packet for the new track can still carry
     // the previous track's MediaSession title; toasting that shows the
@@ -3224,14 +3286,15 @@ window.lunar.onState((s) => {
   // the player's title/artwork/play state frozen instead of blanking.
   if (!s.videoId && prevVideoIdForState) return;
   els.speedBtn.textContent = fmtSpeed(s.playbackRate);
-  currentArtistId = s.artistId || '';
-  currentAlbumId = s.albumId || '';
-  els.artist.classList.toggle('clickable', !!currentArtistId);
-  els.album.classList.toggle('clickable', !!currentAlbumId);
+  if (!staleForPending) {
+    currentArtistId = s.artistId || '';
+    currentAlbumId = s.albumId || '';
+    els.artist.classList.toggle('clickable', !!currentArtistId);
+    els.album.classList.toggle('clickable', !!currentAlbumId);
+  }
   // While a clicked track is still loading, guest state may briefly keep
   // reporting the previous track; don't let it overwrite the optimistic
   // title/artwork/progress that were shown instantly on click.
-  const staleForPending = !!pendingOptimisticId && s.videoId !== pendingOptimisticId;
   if (!els.nextUp.hidden && nextUpFromId && s.videoId && s.videoId !== nextUpFromId) hideNextUp();
   else if (!els.nextUp.hidden && s.duration && s.currentTime < s.duration - 12) hideNextUp();
   if (s.title && !staleForPending) { setTrackTitle(s.title); els.miniTitle.textContent = s.title; currentTitleText = s.title; }
@@ -3274,7 +3337,6 @@ window.lunar.onState((s) => {
       }
       applyAccentFromArtwork(displayArt);
       setBlurArtwork(displayArt);
-      if (lastLyricsId && lastLyricsId !== s.videoId) lastLyricsId = '';
     }
   } else if (!art && s.videoId && s.videoId !== prevVideoIdForState && optimisticThumbForId !== s.videoId) {
     // Keep the previous artwork during transient empty-art packets for
@@ -3320,27 +3382,44 @@ window.lunar.onState((s) => {
 });
 // Smooth progress between state polls (main polls every 500ms while playing):
 // interpolate from the last received position instead of stepping.
+function estimatedPositionSec() {
+  if (!isPlayingState) return currentTimeSec || 0;
+  const est = currentTimeSec + ((Date.now() - lastStateAt) / 1000) * currentRate;
+  return duration ? Math.min(duration, est) : est;
+}
 setInterval(() => {
   if (!isPlayingState || !duration || seeking) return;
-  const est = Math.min(duration, currentTimeSec + ((Date.now() - lastStateAt) / 1000) * currentRate);
+  const est = estimatedPositionSec();
   els.curTime.textContent = fmt(est);
   const pct = (est / duration) * 100;
   els.seek.value = String(Math.round(pct * 10));
   updateSeekFill(pct);
   els.miniSeekFill.style.width = `${pct}%`;
+  if (panelType === 'lyrics') updateLyricsActive(false, est);
 }, 200);
+function applyAllSettings(st) {
+  if (!st) return;
+  mergeSettings(st);
+  if (st.accentColor) applyManualAccent(st.accentColor);
+  if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
+  applyTheme(st.theme);
+  applyReduceMotion(st.reduceMotion === true);
+  visualizerSetting = st.visualizer !== false;
+  syncVizState();
+  applyVizIntensity(st.vizIntensity);
+  applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount);
+  applyVizParams(st);
+  applyUnofficialNote(st.showUnofficialNote !== false);
+  applyAmbientClock(st.showAmbientClock !== false);
+  applyKeyBindings(st.keyBindings);
+  applyPitchSettings(st);
+  applyMoonPhase(st.showMoonPhase === true);
+  sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true;
+  applySidebarCollapse();
+}
 window.lunar.onMode(applyMode);
 window.lunar.onMiniMode((m) => document.body.classList.toggle('mini-mode', m));
 window.lunar.getMode().then(applyMode);
-window.lunar.getSettings().then((st) => {
-  currentSettings = st;
-  if (st && st.accentColor) applyManualAccent(st.accentColor);
-  if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
-  if (st) applyTheme(st.theme);
-  if (st) applyReduceMotion(st.reduceMotion === true);
-  if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); applyMoonPhase(st.showMoonPhase === true); }
-  if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
-}).catch(() => {});
 
 function loadSidebarPlaylists() {
   window.lunar.getLibrary().then((res) => {
@@ -3351,7 +3430,11 @@ function loadSidebarPlaylists() {
     for (const lp of localPlaylists) {
       if (!seenIds.has(barePlId(lp.id))) items.push({ kind: 'playlist', id: lp.id, title: lp.title, thumbnail: lp.thumbnail || '' });
     }
-    if (!items.length) return;
+    if (!items.length) {
+      els.sidebarPlaylistItems.textContent = '';
+      els.sidebarPlaylists.hidden = true;
+      return;
+    }
     els.sidebarPlaylistItems.textContent = '';
     items.slice(0, 16).forEach((item) => {
       const b = document.createElement('button');
@@ -3386,7 +3469,7 @@ document.getElementById('sidebarPlaylistsToggle')?.addEventListener('click', (e)
   sidebarPlaylistsCollapsed = !sidebarPlaylistsCollapsed;
   applySidebarCollapse();
   window.lunar.setSettings({ sidebarPlaylistsCollapsed }).then((st) => {
-    if (st && currentSettings && typeof currentSettings === 'object') Object.assign(currentSettings, st);
+    mergeSettings(st);
   }).catch(() => {});
 });
 
@@ -3399,16 +3482,6 @@ async function playNextAction() {
     if (panelType === 'queue') renderQueuePanelContent();
   }
 }
-
-els.art.addEventListener('load', () => {
-  const img = els.art;
-  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-    // Frame follows the actual image aspect so object-fit: cover
-    // never crops the thumbnail (4:3 thumbs included).
-    els.artStage.style.setProperty('--art-aspect', `${img.naturalWidth} / ${img.naturalHeight}`);
-    document.body.classList.toggle('video-track', img.naturalWidth / img.naturalHeight > 1.2);
-  }
-});
 
 function optimisticToggle() {
   document.body.classList.toggle('playing');
@@ -3436,7 +3509,7 @@ els.playerClose.addEventListener('click', () => closeExpanded());
 els.likeBtn.addEventListener('click', () => window.lunar.like());
 els.trackToast.addEventListener('click', () => {
   els.trackToast.hidden = true;
-  if (currentView !== 'player') goPlayer();
+  if (!document.body.classList.contains('expanded')) openExpanded();
 });
 const SPEEDS = [1, 1.25, 1.5, 2, 0.5];
 els.speedBtn.addEventListener('click', () => {
@@ -3446,7 +3519,7 @@ els.speedBtn.addEventListener('click', () => {
   window.lunar.setSpeed(next);
   els.speedBtn.textContent = fmtSpeed(next);
   if (currentSettings) currentSettings.playbackRate = next;
-  window.lunar.setSettings({ playbackRate: next }).then((st) => { currentSettings = st; }).catch(() => {});
+  window.lunar.setSettings({ playbackRate: next }).then((st) => { mergeSettings(st); }).catch(() => {});
 });
 els.winMin.addEventListener('click', () => window.lunar.minimize());
 els.winMax.addEventListener('click', () => window.lunar.toggleMaximize());
@@ -3466,22 +3539,49 @@ window.addEventListener('keydown', (e) => {
     els.searchInput.select();
     return;
   }
+  if (e.key === 'Escape') {
+    if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return; }
+    if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return; }
+    if (!els.searchSuggest.hidden) { hideSuggestions(); return; }
+    if (panelType) { closeSidePanel(); return; }
+    if (document.body.classList.contains('theater')) { toggleTheater(false); return; }
+    if (document.body.classList.contains('expanded')) closeExpanded();
+    return;
+  }
+  if (els.modalOverlay && !els.modalOverlay.hidden) return;
   const t = e.target;
   if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); return; }
   if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const desc = keyDescriptor(e);
-  if (!desc || desc === 'Escape') return;
+  if (!desc) return;
   const action = KEY_ACTIONS.find((a) => bindingFor(a.id).includes(desc));
   if (!action) return;
   switch (action.id) {
     case 'toggle':
-      if (desc === 'Space' && t && t.tagName === 'BUTTON') return;
+      if (desc === 'Space' && t && t.closest && t.closest('button, [role="button"], a')) return;
       if (desc === 'Space') e.preventDefault();
       optimisticToggle();
       break;
-    case 'seekBack': window.lunar.seek(Math.max(0, currentTimeSec - 5)); break;
-    case 'seekForward': window.lunar.seek(currentTimeSec + 5); break;
+    case 'seekBack': {
+      const nextPos = Math.max(0, estimatedPositionSec() - 5);
+      currentTimeSec = nextPos;
+      lastStateAt = Date.now();
+      window.lunar.seek(nextPos);
+      break;
+    }
+    case 'seekForward': {
+      const rawNext = estimatedPositionSec() + 5;
+      const nextPos = duration ? Math.min(duration, rawNext) : rawNext;
+      currentTimeSec = nextPos;
+      lastStateAt = Date.now();
+      if (abLoop && abLoop.b != null && (nextPos < abLoop.a || nextPos > abLoop.b)) {
+        clearABLoop('シークしたためA-Bリピートを解除しました');
+      }
+      window.lunar.seek(nextPos);
+      break;
+    }
     case 'mute': window.lunar.mute(); break;
     case 'next': playNextAction(); break;
     case 'prev': prevAction(); break;
@@ -3520,13 +3620,16 @@ els.playerAddBtn.addEventListener('click', () => {
   });
 });
 let nextUpFromId = '';
+let nextUpHideTimer = null;
 function hideNextUp() {
   if (!els.nextUp || els.nextUp.hidden) return;
   els.nextUp.classList.remove('show');
-  setTimeout(() => { els.nextUp.hidden = true; }, 520);
+  if (nextUpHideTimer) clearTimeout(nextUpHideTimer);
+  nextUpHideTimer = setTimeout(() => { nextUpHideTimer = null; els.nextUp.hidden = true; }, 520);
 }
 window.lunar.onNextUp((info) => {
   if (!info || !els.nextUp) return;
+  if (nextUpHideTimer) { clearTimeout(nextUpHideTimer); nextUpHideTimer = null; }
   nextUpFromId = currentVideoId || '';
   els.nextUpThumb.src = info.artwork || '';
   els.nextUpTitle.textContent = info.title || '';
@@ -3594,21 +3697,6 @@ els.sleepBtn.addEventListener('click', () => {
   }
   modalButton(actions, '閉じる', '', () => closeModal());
 });
-document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault();
-    els.searchInput.focus();
-    els.searchInput.select();
-    return;
-  }
-  if (e.key !== 'Escape') return;
-  if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return; }
-  if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return; }
-  if (!els.searchSuggest.hidden) { hideSuggestions(); return; }
-  if (panelType) { closeSidePanel(); return; }
-  if (document.body.classList.contains('theater')) { toggleTheater(false); return; }
-  if (document.body.classList.contains('expanded')) closeExpanded();
-});
 els.barShuffle.addEventListener('click', () => window.lunar.shuffle());
 els.barRepeat.addEventListener('click', () => cycleRepeatOptimistic());
 els.barQueue.addEventListener('click', () => els.queueBtn.click());
@@ -3617,11 +3705,15 @@ els.barVolume.addEventListener('input', () => {
   els.volume.value = els.barVolume.value;
   window.lunar.volume(els.barVolume.value / 100);
 });
-function barSeekToClientX(x) {
+function barSeekToClientX(x, checkABLoop = false) {
   if (!duration) return;
   const r = els.barSeek.getBoundingClientRect();
   const pct = Math.max(0, Math.min(1, (x - r.left) / r.width));
-  window.lunar.seek(pct * duration);
+  const target = pct * duration;
+  if (checkABLoop && abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
+    clearABLoop('シークしたためA-Bリピートを解除しました');
+  }
+  window.lunar.seek(target);
 }
 let barSeeking = false;
 let barSeekLast = 0;
@@ -3642,7 +3734,7 @@ els.barSeek.addEventListener('pointermove', (e) => {
 const endBarSeek = (e) => {
   if (!barSeeking) return;
   barSeeking = false;
-  barSeekToClientX(e.clientX);
+  barSeekToClientX(e.clientX, true);
 };
 els.barSeek.addEventListener('pointerup', endBarSeek);
 els.barSeek.addEventListener('pointercancel', endBarSeek);
@@ -3683,6 +3775,9 @@ function bindVolumeWheel(el) {
 bindVolumeWheel(els.volume);
 bindVolumeWheel(els.barVolume);
 els.seek.addEventListener('pointerdown', () => { seeking = true; });
+els.seek.addEventListener('pointerup', () => { seeking = false; });
+els.seek.addEventListener('pointercancel', () => { seeking = false; });
+window.addEventListener('pointerup', () => { if (seeking) seeking = false; });
 els.seek.addEventListener('input', () => {
   const pct = els.seek.value / 10;
   els.curTime.textContent = fmt((pct / 100) * duration);
@@ -3703,7 +3798,8 @@ els.homeBtn.addEventListener('click', () => openPage(greeting(), () => window.lu
 els.libraryBtn.addEventListener('click', () => openPage('ライブラリ', () => window.lunar.getLibrary(), { kind: 'library' }));
 els.historyBtn.addEventListener('click', () => openPage('履歴', () => window.lunar.getHistory(), { kind: 'history' }));
 els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
-  currentSettings = await window.lunar.getSettings();
+  const st = await window.lunar.getSettings().catch(() => null);
+  mergeSettings(st);
   return { ok: true, page: { title: '設定', subtitle: '', thumbnail: '', kind: 'settings', sections: [] } };
 }, { kind: 'settings' }));
 els.queueBtn.addEventListener('click', () => openQueuePanel());
@@ -3849,25 +3945,21 @@ window.lunar.onDownloadProgress((p) => {
 
 /* Optional deep link for testing: ?view=home|library. Default: home. */
 const startView = new URLSearchParams(location.search).get('view');
-if (startView === 'library') els.libraryBtn.click();
-else if (startView === 'settings') els.settingsBtn.click();
-else if (startView === 'queue') {
-  els.homeBtn.click();
-  setTimeout(() => els.barQueue.click(), 6000);
-} else if (startView === 'player') {
-  openExpanded();
-} else {
-  window.lunar.getSettings().then((st) => {
-    currentSettings = st;
-    if (st && st.accentColor) applyManualAccent(st.accentColor);
-    if (st && st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
-    if (st) applyTheme(st.theme);
-    if (st) applyReduceMotion(st.reduceMotion === true);
-    if (st) { visualizerSetting = st.visualizer !== false; syncVizState(); applyVizIntensity(st.vizIntensity); applyVizBars(st.vizBarWidth, st.vizBarHeight, st.vizBarCount); applyVizParams(st); applyUnofficialNote(st.showUnofficialNote !== false); applyAmbientClock(st.showAmbientClock !== false); applyKeyBindings(st.keyBindings); applyPitchSettings(st); applyMoonPhase(st.showMoonPhase === true); }
-    if (st) { sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true; applySidebarCollapse(); }
-    if (!st || st.startView !== 'player') els.homeBtn.click();
-  }).catch(() => els.homeBtn.click());
-}
+window.lunar.getSettings().then((st) => {
+  applyAllSettings(st);
+  if (startView === 'library') openPage('ライブラリ', () => window.lunar.getLibrary(), { kind: 'library', push: false });
+  else if (startView === 'settings') openPage('設定', async () => ({ ok: true, page: { title: '設定', subtitle: '', thumbnail: '', kind: 'settings', sections: [] } }), { kind: 'settings', push: false });
+  else if (startView === 'queue') {
+    openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
+    setTimeout(() => els.barQueue.click(), 6000);
+  } else if (startView === 'player' || (st && st.startView === 'player')) {
+    openExpanded();
+  } else {
+    openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
+  }
+}).catch(() => {
+  openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });
+});
 
 /* Tonight's moon phase (astronomical approximation), shown in sidebar. */
 function updateLunarPhase() {
@@ -3887,8 +3979,6 @@ function updateLunarPhase() {
   else name = '細い月';
   const a = document.getElementById('phaseStopA');
   const b = document.getElementById('phaseStopB');
-  const sa = document.getElementById('splashStopA');
-  const sb = document.getElementById('splashStopB');
   if (a && b) {
     if (frac < 0.5) {
       a.setAttribute('offset', `${Math.round((1 - illum) * 100)}%`);
@@ -3901,12 +3991,6 @@ function updateLunarPhase() {
       b.setAttribute('offset', `${Math.round(illum * 100)}%`);
       b.setAttribute('stop-color', 'rgba(255,255,255,.14)');
     }
-  }
-  if (sa && sb && a && b) {
-    sa.setAttribute('offset', a.getAttribute('offset'));
-    sa.setAttribute('stop-color', a.getAttribute('stop-color'));
-    sb.setAttribute('offset', b.getAttribute('offset'));
-    sb.setAttribute('stop-color', b.getAttribute('stop-color'));
   }
   const label = document.getElementById('lunarPhaseLabel');
   if (label) label.textContent = `${name} — 照明 ${Math.round(illum * 100)}%`;
@@ -3926,10 +4010,6 @@ if (splashEl) {
   setTimeout(hideSplash, 1100);
   splashEl.addEventListener('click', hideSplash);
   window.addEventListener('keydown', hideSplash, { once: true });
-  // App setting (default on) replaces the OS media query for motion.
-  window.lunar.getSettings().then((st) => {
-    if (st && st.reduceMotion === true) hideSplash();
-  }).catch(() => {});
 }
 
 /* Small handle for automated UI simulation/verification. */

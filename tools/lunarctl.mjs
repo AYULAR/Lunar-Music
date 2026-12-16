@@ -6,7 +6,16 @@ const args = process.argv.slice(2);
 let port = Number(process.env.LUNAR_API_PORT) || 26538;
 const rest = [];
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--port' && args[i + 1]) { port = Number(args[++i]) || port; continue; }
+  if (args[i] === '--port' && args[i + 1]) {
+    const p = Number(args[++i]);
+    if (Number.isInteger(p) && p >= 1 && p <= 65535) port = p;
+    continue;
+  }
+  if (args[i].startsWith('--port=')) {
+    const p = Number(args[i].slice('--port='.length));
+    if (Number.isInteger(p) && p >= 1 && p <= 65535) port = p;
+    continue;
+  }
   rest.push(args[i]);
 }
 const [cmdRaw, ...cmdArgs] = rest;
@@ -20,10 +29,12 @@ const USAGE = `lunarctl — Lunar Music コマンドライン操作
 コマンド:
   status                  再生状態を表示 (曲/アーティスト/位置/音量/シャッフル/リピート)
   now                     現在の曲情報 (JSON)
+  state                   内部再生状態 (JSON)
   play | pause | toggle   再生 / 一時停止 / 再生・停止切替
   next | prev             次の曲 / 前の曲
   seek <秒>               位置へ移動 (+10 / -10 で相対移動も可)
   volume [0-100]          音量を表示 / 設定
+  mute                    ミュート切替
   like | dislike          いいね / いいね解除
   shuffle                 シャッフル切替
   repeat [none|all|one]   リピートモードを表示 / 設定
@@ -46,17 +57,14 @@ async function api(pathname, { method = 'GET', body } = {}) {
       signal: AbortSignal.timeout(10000)
     });
   } catch (err) {
-    console.error(`Lunar Music に接続できません (${BASE})。アプリは起動していますか？設定で「APIサーバー」を有効にしていますか？`);
-    console.error(String(err.message || err));
-    process.exit(1);
+    throw new Error(`Lunar Music に接続できません (${BASE})。アプリは起動していますか？設定で「APIサーバー」を有効にしていますか？\n${String(err.message || err)}`);
   }
   if (res.status === 204) return null;
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    console.error(`API エラー (${res.status}): ${text.slice(0, 300)}`);
-    process.exit(1);
+    throw new Error(`API エラー (${res.status}): ${text.slice(0, 300)}`);
   }
   return data;
 }
@@ -136,12 +144,12 @@ async function main() {
     }
     case 'seek': {
       const raw = cmdArgs[0] || '';
-      if (!raw) { console.error(USAGE); process.exit(2); }
+      const num = Number(raw);
+      if (!raw || !Number.isFinite(num)) { console.error(USAGE); process.exit(2); }
       if (raw.startsWith('+') || raw.startsWith('-')) {
-        const delta = Math.abs(Number(raw)) || 0;
-        await api(raw.startsWith('-') ? '/go-back' : '/go-forward', { method: 'POST', body: { seconds: delta } });
+        await api(raw.startsWith('-') ? '/go-back' : '/go-forward', { method: 'POST', body: { seconds: Math.abs(num) } });
       } else {
-        await api('/seek-to', { method: 'POST', body: { seconds: Number(raw) || 0 } });
+        await api('/seek-to', { method: 'POST', body: { seconds: num } });
       }
       await printStatus().catch(() => {});
       return;
@@ -152,7 +160,9 @@ async function main() {
         console.log(`音量 ${v.state}%${v.isMuted ? ' (ミュート)' : ''}`);
         return;
       }
-      await api('/volume', { method: 'POST', body: { volume: Number(cmdArgs[0]) } });
+      const vol = Number(cmdArgs[0]);
+      if (!Number.isFinite(vol) || vol < 0 || vol > 100) { console.error(USAGE); process.exit(2); }
+      await api('/volume', { method: 'POST', body: { volume: vol } });
       const v = await api('/volume');
       console.log(`音量 ${v.state}%${v.isMuted ? ' (ミュート)' : ''}`);
       return;
@@ -166,6 +176,7 @@ async function main() {
       const target = (cmdArgs[0] || '').toUpperCase();
       if (!target) { console.log(`リピート ${cur}`); return; }
       const order = ['NONE', 'ALL', 'ONE'];
+      if (!order.includes(target)) { console.error(USAGE); process.exit(2); }
       const diff = (order.indexOf(target) - order.indexOf(cur) + 3) % 3;
       if (diff) await api('/switch-repeat', { method: 'POST', body: { iteration: diff } });
       console.log(`リピート ${target}`);
@@ -195,15 +206,15 @@ async function main() {
         return;
       }
       const q = await api('/queue');
-      const printItems = (label, items) => {
+      const printItems = (label, items, markIndex) => {
         console.log(`${label} (${items.length})`);
         items.forEach((it, i) => {
-          const mark = q.currentIndex === i ? '▶' : ' ';
+          const mark = markIndex === i ? '▶' : ' ';
           console.log(` ${mark} ${i + 1}. ${it.title || '(無題)'}${it.artist ? ` — ${it.artist}` : ''}${it.duration ? ` (${it.duration})` : ''}`);
         });
       };
-      if (q.customItems && q.customItems.length) printItems('カスタムキュー', q.customItems);
-      printItems('次の曲', q.items || []);
+      if (q.customItems && q.customItems.length) printItems('カスタムキュー', q.customItems, -1);
+      printItems('次の曲', q.items || [], q.currentIndex);
       return;
     }
     case 'search': {
