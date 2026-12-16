@@ -472,7 +472,7 @@ async function guestApplyAudio(st) {
       comp.connect(an);
       window.__lunarGraph = {
         ac: ac, src: src, pre: pre, vol: vol, comp: comp, bands: bands, an: an,
-        bypass: bypass, shiftGain: shiftGain, shifter: null,
+        bypass: bypass, shiftGain: shiftGain, shifter: null, _video: v,
         _pitchWired: false, _shifterPromise: null, _pitchStopTimer: null
       };
       if (!window.__lunarSilenceTimer) {
@@ -704,7 +704,15 @@ async function ensureGuestPitchShifter(guestWin) {
     if (already) return true;
     await runInGuest(guestWin, guestInstallTrustedWorkletShim);
     const src = loadSignalsmithBundle();
-    await guestWin.webContents.executeJavaScript(`${src}\nwindow.SignalsmithStretch = SignalsmithStretch; true;`, true);
+    // Pre-create moduleUrl from the raw bundle source so SignalsmithStretch skips
+    // template-stringifying functions via Function.prototype.toString, which can
+    // recurse infinitely if an injected adblocker scriptlet proxies toString.
+    await guestWin.webContents.executeJavaScript(`${src}
+window.SignalsmithStretch = SignalsmithStretch;
+if (!window.SignalsmithStretch.moduleUrl) {
+  window.SignalsmithStretch.moduleUrl = URL.createObjectURL(new Blob([${JSON.stringify(src)}], { type: 'text/javascript' }));
+}
+true;`, true);
     return true;
   } catch (err) {
     console.warn('[lunar] failed to inject SignalsmithStretch:', err && err.message ? err.message : err);
