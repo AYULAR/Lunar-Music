@@ -14,7 +14,8 @@
   },
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check renderer/renderer.js",
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/*.test.mjs",
     "dist": "electron-builder"
   },
   "devDependencies": {

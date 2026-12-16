@@ -4,6 +4,7 @@ asar: true
 files:
   - main.js
   - preload.js
+  - src/**
   - renderer/**
   - build/icon.png
   - package.json
