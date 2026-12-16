@@ -56,4 +56,7 @@ test('low-power CSS disables backdrop-filter and guestSetVisualizer cancels idle
   assert.ok(setVizStart >= 0 && setVizEnd > setVizStart);
   const setVizFn = guestSrc.slice(setVizStart, setVizEnd);
   assert.ok(setVizFn.includes('cancelAnimationFrame(window.__lunarVizRaf)'), 'guestSetVisualizer must cancel rAF when disabled');
+
+  assert.ok(guestSrc.includes('function guestSetHeadlessUi('), 'guestSetHeadlessUi helper must exist');
+  assert.ok(guestSrc.includes('clearInterval(window.__lunarSilenceTimer)'), 'skipSilence must clear timer when disabled');
 });

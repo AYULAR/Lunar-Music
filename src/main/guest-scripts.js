@@ -136,6 +136,21 @@ function guestSetVideoChrome(on) {
   }
   return true;
 }
+function guestSetHeadlessUi(headless) {
+  var id = '__lunarHeadlessCss';
+  var el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('style');
+    el.id = id;
+    el.textContent =
+      'body.lunar-headless ytmusic-app { visibility: hidden !important; } ' +
+      'body.lunar-headless *, body.lunar-headless *::before, body.lunar-headless *::after { ' +
+      'animation: none !important; transition: none !important; }';
+    (document.head || document.documentElement).appendChild(el);
+  }
+  if (document.body) document.body.classList.toggle('lunar-headless', !!headless);
+  return true;
+}
 function guestGetQueue() {
   // Each queue item element carries its playlistPanelVideoRenderer data in
   // `data` (videoId/title/byline/thumbnail), available even while the guest
@@ -447,29 +462,6 @@ async function guestApplyAudio(st) {
         bypass: bypass, shiftGain: shiftGain, shifter: null, _video: v,
         _pitchWired: false, _shifterPromise: null, _pitchStopTimer: null
       };
-      if (!window.__lunarSilenceTimer) {
-        window.__lunarSilenceTimer = setInterval(function () {
-          var s2 = window.__lunarSettings || {};
-          if (!s2.skipSilence) return;
-          var vv = document.querySelector('video');
-          var gg = window.__lunarGraph;
-          if (!vv || vv.paused || !gg || !gg.an) return;
-          var d = new Uint8Array(gg.an.frequencyBinCount);
-          gg.an.getByteFrequencyData(d);
-          var avg = 0;
-          for (var i = 0; i < d.length; i++) avg += d[i];
-          avg = avg / d.length;
-          if (avg < 6) {
-            window.__lunarSilenceCount = (window.__lunarSilenceCount || 0) + 1;
-            if (window.__lunarSilenceCount >= 4 && vv.currentTime > 2) {
-              try { vv.currentTime += 1.0; } catch (e) {}
-              window.__lunarSilenceCount = 0;
-            }
-          } else {
-            window.__lunarSilenceCount = 0;
-          }
-        }, 250);
-      }
       window.__lunarMuted = !!v.muted;
       window.__lunarVol = v.volume;
       vol.gain.value = window.__lunarMuted ? 0 : window.__lunarVol;
@@ -478,6 +470,41 @@ async function guestApplyAudio(st) {
     } catch (e) { return false; }
   }
   var g = window.__lunarGraph;
+  if (st.skipSilence) {
+    if (!window.__lunarSilenceTimer) {
+      window.__lunarSilenceTimer = setInterval(function () {
+        var s2 = window.__lunarSettings || {};
+        if (!s2.skipSilence) return;
+        var vv = document.querySelector('video');
+        var gg = window.__lunarGraph;
+        if (!vv || vv.paused || !gg || !gg.an) return;
+        var nearIntro = vv.currentTime < 15;
+        var nearOutro = isFinite(vv.duration) && vv.duration > 0 && vv.currentTime > vv.duration - 20;
+        if (!nearIntro && !nearOutro) {
+          window.__lunarSilenceCount = 0;
+          return;
+        }
+        var d = new Uint8Array(gg.an.frequencyBinCount);
+        gg.an.getByteFrequencyData(d);
+        var avg = 0;
+        for (var i = 0; i < d.length; i++) avg += d[i];
+        avg = avg / d.length;
+        if (avg < 6) {
+          window.__lunarSilenceCount = (window.__lunarSilenceCount || 0) + 1;
+          if (window.__lunarSilenceCount >= 4 && vv.currentTime > 2) {
+            try { vv.currentTime += 1.0; } catch (e) {}
+            window.__lunarSilenceCount = 0;
+          }
+        } else {
+          window.__lunarSilenceCount = 0;
+        }
+      }, 250);
+    }
+  } else if (window.__lunarSilenceTimer) {
+    clearInterval(window.__lunarSilenceTimer);
+    window.__lunarSilenceTimer = null;
+    window.__lunarSilenceCount = 0;
+  }
   if (g.ac.state === 'suspended') { g.ac.resume().catch(function () {}); }
   var pitchSemis = Math.max(-12, Math.min(12, Math.round(Number(st.pitchSemitones) || 0)));
   if (pitchSemis !== 0) {
@@ -579,6 +606,41 @@ async function guestApplyAudio(st) {
     g.comp.threshold.setTargetAtTime(0, now, 0.05);
     g.comp.ratio.setTargetAtTime(1, now, 0.05);
   }
+  if (st.skipSilence) {
+    if (!window.__lunarSilenceTimer) {
+      window.__lunarSilenceTimer = setInterval(function () {
+        var s2 = window.__lunarSettings || {};
+        if (!s2.skipSilence) return;
+        var vv = document.querySelector('video');
+        var gg = window.__lunarGraph;
+        if (!vv || vv.paused || !gg || !gg.an) return;
+        var nearIntro = vv.currentTime < 15;
+        var nearOutro = isFinite(vv.duration) && vv.duration > 0 && vv.currentTime > vv.duration - 20;
+        if (!nearIntro && !nearOutro) {
+          window.__lunarSilenceCount = 0;
+          return;
+        }
+        var d = new Uint8Array(gg.an.frequencyBinCount);
+        gg.an.getByteFrequencyData(d);
+        var avg = 0;
+        for (var i = 0; i < d.length; i++) avg += d[i];
+        avg = avg / d.length;
+        if (avg < 6) {
+          window.__lunarSilenceCount = (window.__lunarSilenceCount || 0) + 1;
+          if (window.__lunarSilenceCount >= 4 && vv.currentTime > 2) {
+            try { vv.currentTime += 1.0; } catch (e) {}
+            window.__lunarSilenceCount = 0;
+          }
+        } else {
+          window.__lunarSilenceCount = 0;
+        }
+      }, 250);
+    }
+  } else if (window.__lunarSilenceTimer) {
+    clearInterval(window.__lunarSilenceTimer);
+    window.__lunarSilenceTimer = null;
+    window.__lunarSilenceCount = 0;
+  }
   if (g.ac.state === 'suspended') { g.ac.resume().catch(function () {}); }
   if (st.outputDeviceId && window.__lunarSinkId !== st.outputDeviceId) {
     window.__lunarSinkId = st.outputDeviceId;
@@ -669,7 +731,9 @@ function guestInstallAdHandler() {
   function tick() {
     var v = document.querySelector('video');
     if (!v) return;
-    if (isAd()) {
+    var ad = isAd();
+    if (v.paused && !ad && !saved) return;
+    if (ad) {
       if (!saved) saved = { volume: v.volume, muted: v.muted, rate: v.playbackRate };
       v.muted = true;
       try { v.playbackRate = 16; } catch (e) {}
@@ -685,7 +749,7 @@ function guestInstallAdHandler() {
   }
   var obs = new MutationObserver(tick);
   obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  setInterval(tick, 300);
+  setInterval(tick, 800);
   tick();
   return true;
 }
@@ -795,6 +859,7 @@ module.exports = {
   guestPause,
   guestPlay,
   guestSetVideoChrome,
+  guestSetHeadlessUi,
   guestGetQueue,
   guestInstallStatsGuard,
   guestSetRecordHistory,
