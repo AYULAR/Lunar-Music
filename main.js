@@ -95,6 +95,7 @@ const { createQueueManager } = require('./src/main/queue');
 const { createDiscordClient } = require('./src/main/discord');
 const { apiRepeatModeOf, createApiServer } = require('./src/main/api-server');
 const { createTtlCache } = require('./src/main/cache');
+const { createDiskCache } = require('./src/main/disk-cache');
 const { parseLrc } = require('./src/main/lyrics');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
@@ -749,9 +750,13 @@ let authKey = '';
 async function getAuthedInnertube() {
   const cookies = await session.fromPartition(PARTITION).cookies.get({ url: 'https://music.youtube.com' });
   const sapisid = cookies.find((c) => c.name === 'SAPISID');
-  if (!sapisid) { authYtPromise = null; authKey = ''; return null; }
+  if (!sapisid) {
+    if (authKey) { diskCache.delete('library'); diskCache.delete('home'); }
+    authYtPromise = null; authKey = ''; return null;
+  }
   const key = sapisid.value.slice(0, 12);
   if (authYtPromise && authKey === key) return authYtPromise;
+  if (authKey && authKey !== key) { diskCache.delete('library'); diskCache.delete('home'); }
   authKey = key;
   authYtPromise = (async () => {
     const { Innertube } = await import('youtubei.js');
@@ -762,6 +767,7 @@ async function getAuthedInnertube() {
 const cache = createTtlCache({ maxEntries: 200 });
 const apiCache = cache.map;
 const cached = cache.cached;
+const diskCache = createDiskCache(() => path.join(app.getPath('userData'), 'cache'), { maxEntries: 200 });
 
 async function getBestInnertube() {
   try {
@@ -1306,7 +1312,8 @@ ipcMain.handle('open-playlist', (_e, id) => withYt(async (yt) => {
   return { page };
 }));
 let homeFeed = null;
-async function fetchHomePage() {
+let homeBgPromise = null;
+async function fetchHomeLive() {
   return withYt(async (yt) => {
     const page = await cached('home', 60000, async () => {
       const feed = await yt.music.getHomeFeed();
@@ -1320,14 +1327,36 @@ async function fetchHomePage() {
         }
       } catch { /* fall through to home feed below */ }
       if (!quickPicks.length) quickPicks = collectTyped(feed).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 8);
-      return {
+      const built = {
         title: 'Home', subtitle: '', thumbnail: '', kind: 'home',
         hasMore: !!feed.has_continuation,
         sections: parseSections(feed.sections), quickPicks
       };
+      diskCache.set('home', built);
+      return built;
     });
     return { page };
   });
+}
+function refreshHomeInBackground() {
+  if (homeBgPromise) return homeBgPromise;
+  homeBgPromise = fetchHomeLive().catch(() => null).finally(() => { homeBgPromise = null; });
+  return homeBgPromise;
+}
+async function fetchHomePage() {
+  const mem = apiCache.get('home');
+  if (!mem || Date.now() - mem.at >= 60000) {
+    const diskHit = diskCache.get('home', 24 * 3600 * 1000);
+    if (diskHit && diskHit.value) {
+      refreshHomeInBackground();
+      return { ok: true, page: diskHit.value, fromCache: true };
+    }
+  }
+  const live = await fetchHomeLive();
+  if (live && live.ok) return live;
+  const stale = diskCache.getStale('home');
+  if (stale && stale.value) return { ok: true, page: stale.value, offline: true };
+  return live;
 }
 let homeMoreInFlight = false;
 async function fetchHomeMore() {
@@ -1419,6 +1448,8 @@ ipcMain.handle('library:save-track', async (_e, id) => {
 /* ---- Own-playlist management (authed PlaylistManager) ---- */
 function invalidatePlaylistCaches(playlistId) {
   const bare = playlistId ? barePlaylistId(playlistId) : '';
+  diskCache.delete('library');
+  diskCache.delete('home');
   for (const key of [...apiCache.keys()]) {
     if (key.startsWith('library') || key.startsWith('home')
         || (playlistId && (key === `playlist:${playlistId}` || key === `playlist:${bare}` || key === `playlist:VL${bare}`))) {
@@ -1831,42 +1862,51 @@ async function maybeSendNextUp() {
   }
 }
 
-ipcMain.handle('get-lyrics', (_e, videoId, title, artist, durationSec) => withYt(async (yt) => {
-  return cached(`lyrics:${videoId}`, 600000, async () => {
-    let lines = [];
-    try {
-      const shelf = await yt.music.getLyrics(String(videoId));
-      const text = shelf ? searchTextOf(shelf.description) : '';
-      lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
-    } catch { /* YTM lyrics unavailable; still try LRCLIB */ }
-    let synced = null;
-    try {
-      const qs = new URLSearchParams();
-      if (title) qs.set('track_name', String(title));
-      if (artist) qs.set('artist_name', String(artist));
-      if (durationSec) qs.set('duration', String(Math.round(Number(durationSec) || 0)));
-      const r = await fetch(`https://lrclib.net/api/get?${qs}`, {
-        headers: { 'User-Agent': 'LunarMusic/0.1 (unofficial desktop client)' },
-        signal: AbortSignal.timeout(5000)
-      });
-      if (r.ok) {
-        const data = await r.json();
-        if (data && data.syncedLyrics) {
-          const parsed = parseLrc(data.syncedLyrics);
-          if (parsed.length) synced = parsed;
-        }
-      }
-    } catch { /* LRCLIB unavailable; plain lyrics only */ }
-    return { lines, synced };
-  });
-}));
-async function fetchLibraryPage() {
-  const cookies = await session.fromPartition(PARTITION).cookies.get({ url: 'https://music.youtube.com' });
-  if (!cookies.some((c) => c.name === 'SAPISID')) {
-    return { ok: false, needsLogin: true, error: 'ログインが必要です' };
+ipcMain.handle('get-lyrics', async (_e, videoId, title, artist, durationSec) => {
+  const diskKey = `lyrics_${String(videoId || '')}`;
+  const diskHit = diskCache.get(diskKey, 30 * 24 * 3600 * 1000);
+  if (diskHit && diskHit.value && diskHit.fresh) {
+    return { ok: true, ...diskHit.value, fromCache: true };
   }
-  const ytAuth = await getAuthedInnertube();
-  if (!ytAuth) return { ok: false, needsLogin: true, error: 'ログインが必要です' };
+  const live = await withYt(async (yt) => {
+    return cached(`lyrics:${videoId}`, 600000, async () => {
+      let lines = [];
+      try {
+        const shelf = await yt.music.getLyrics(String(videoId));
+        const text = shelf ? searchTextOf(shelf.description) : '';
+        lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
+      } catch { /* YTM lyrics unavailable; still try LRCLIB */ }
+      let synced = null;
+      try {
+        const qs = new URLSearchParams();
+        if (title) qs.set('track_name', String(title));
+        if (artist) qs.set('artist_name', String(artist));
+        if (durationSec) qs.set('duration', String(Math.round(Number(durationSec) || 0)));
+        const r = await fetch(`https://lrclib.net/api/get?${qs}`, {
+          headers: { 'User-Agent': 'LunarMusic/0.1 (unofficial desktop client)' },
+          signal: AbortSignal.timeout(5000)
+        });
+        if (r.ok) {
+          const data = await r.json();
+          if (data && data.syncedLyrics) {
+            const parsed = parseLrc(data.syncedLyrics);
+            if (parsed.length) synced = parsed;
+          }
+        }
+      } catch { /* LRCLIB unavailable; plain lyrics only */ }
+      if (lines.length > 0 || (synced && synced.length > 0)) {
+        diskCache.set(diskKey, { lines, synced });
+      }
+      return { lines, synced };
+    });
+  });
+  if (live && live.ok) return live;
+  const stale = diskCache.getStale(diskKey);
+  if (stale && stale.value) return { ok: true, ...stale.value, offline: true };
+  return live;
+});
+let libraryBgPromise = null;
+async function fetchLibraryLive(ytAuth) {
   return cached('library', 300000, async () => {
     const lib = await ytAuth.music.getLibrary();
     if (process.env.AURA_DEBUG) {
@@ -1877,8 +1917,38 @@ async function fetchLibraryPage() {
       })));
       if (lib.items) console.log('[lunar:library-raw] items:', lib.items.length, lib.items.slice(0, 3).map((c) => c.item_type || c.type));
     }
-    return { ok: true, page: { title: 'ライブラリ', subtitle: '', thumbnail: '', kind: 'library', sections: parseSections(lib.sections || lib.contents) } };
+    const page = { title: 'ライブラリ', subtitle: '', thumbnail: '', kind: 'library', sections: parseSections(lib.sections || lib.contents) };
+    diskCache.set('library', page);
+    return { ok: true, page };
   });
+}
+function refreshLibraryInBackground(ytAuth) {
+  if (libraryBgPromise) return libraryBgPromise;
+  libraryBgPromise = fetchLibraryLive(ytAuth).catch(() => null).finally(() => { libraryBgPromise = null; });
+  return libraryBgPromise;
+}
+async function fetchLibraryPage() {
+  const cookies = await session.fromPartition(PARTITION).cookies.get({ url: 'https://music.youtube.com' });
+  if (!cookies.some((c) => c.name === 'SAPISID')) {
+    return { ok: false, needsLogin: true, error: 'ログインが必要です' };
+  }
+  const ytAuth = await getAuthedInnertube();
+  if (!ytAuth) return { ok: false, needsLogin: true, error: 'ログインが必要です' };
+  const mem = apiCache.get('library');
+  if (!mem || Date.now() - mem.at >= 300000) {
+    const diskHit = diskCache.get('library', 24 * 3600 * 1000);
+    if (diskHit && diskHit.value) {
+      refreshLibraryInBackground(ytAuth);
+      return { ok: true, page: diskHit.value, fromCache: true };
+    }
+  }
+  try {
+    return await fetchLibraryLive(ytAuth);
+  } catch (err) {
+    const stale = diskCache.getStale('library');
+    if (stale && stale.value) return { ok: true, page: stale.value, offline: true };
+    throw err;
+  }
 }
 ipcMain.handle('get-library', async () => {
   try {
