@@ -287,10 +287,12 @@ function startPolling() {
             }
           }
           const prevVideoBeforeUpdate = prevPolledVideoId;
+          const prevPausedForViz = !!(lastState && lastState.paused);
           if (!suppressSend) {
             lastState = state;
             prevPolledVideoId = state.videoId || prevPolledVideoId;
           }
+          if (!suppressSend && !state.paused && prevPausedForViz && vizActive) kickVizSampleLoop();
           const trackChangedForAudio = !suppressSend && !!state.videoId && state.videoId !== prevVideoBeforeUpdate;
           if (pendingPlayVideoId && state.videoId === pendingPlayVideoId && state.paused && !playlistToggleInFlight) {
             await runInGuest(guest, guestPlay);
@@ -481,10 +483,12 @@ function createWindow() {
 
 async function pushStateNow() {
   if (!guestReady() || loadSettings().playbackEngine === 'mpv') return;
+  const prevPaused = !!(lastState && lastState.paused);
   const state = await runInGuest(guest, guestGetState).catch(() => null);
   if (state) {
     lastState = state;
     safeSend('player-state', state);
+    if (!state.paused && prevPaused && vizActive) kickVizSampleLoop();
   }
 }
 async function playerToggle() {
@@ -1754,6 +1758,7 @@ ipcMain.handle('get-queue', async (_e, videoId) => {
 let vizActive = false;
 let guestVizEnabledSent = null;
 let vizSampleTimer = null;
+let vizSampleInFlight = false;
 function shouldSampleVisualizer(st = loadSettings()) {
   return vizActive
     && st.visualizer !== false
@@ -1763,6 +1768,12 @@ function shouldSampleVisualizer(st = loadSettings()) {
     && !winMinimized
     && winVisible
     && guestReady();
+}
+function kickVizSampleLoop() {
+  if (vizSampleInFlight || !vizSampleTimer) return;
+  clearTimeout(vizSampleTimer);
+  vizSampleTimer = null;
+  vizSampleLoop();
 }
 function syncGuestVisualizerActive() {
   if (!guestReady()) return;
@@ -1777,13 +1788,14 @@ function syncGuestVisualizerActive() {
   if (want === guestVizEnabledSent) return;
   guestVizEnabledSent = want;
   runInGuest(guest, guestSetVisualizer, want).catch(() => {});
+  if (want) kickVizSampleLoop();
 }
 ipcMain.handle('viz-active', (_e, on) => {
   vizActive = !!on;
   syncGuestVisualizerActive();
   return true;
 });
-(function vizSampleLoop() {
+function vizSampleLoop() {
   let active = false;
   const schedule = () => {
     vizSampleTimer = setTimeout(vizSampleLoop, active ? 33 : 500);
@@ -1796,11 +1808,19 @@ ipcMain.handle('viz-active', (_e, on) => {
       schedule();
       return;
     }
+    vizSampleInFlight = true;
     runInGuest(guest, guestGetVizLevels).then((lv) => {
       if (lv) safeSend('visualizer-levels', lv);
-    }).catch(() => {}).finally(schedule);
-  } catch { schedule(); }
-})();
+    }).catch(() => {}).finally(() => {
+      vizSampleInFlight = false;
+      schedule();
+    });
+  } catch {
+    vizSampleInFlight = false;
+    schedule();
+  }
+}
+vizSampleLoop();
 
 let sleepTimer = null; // { mode: 'minutes', deadline } | { mode: 'trackEnd' } | null
 let sleepPrevVideoId = '';

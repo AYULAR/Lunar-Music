@@ -10,7 +10,7 @@ import {
   KEY_ACTIONS, bindingFor, displayKey, keyDescriptor
 } from '../renderer/modules/keybindings.js';
 import { computeLunarPhase } from '../renderer/modules/ambient.js';
-import { vizResample } from '../renderer/modules/visualizer.js';
+import { vizResample, stepVizAutosens, createVisualizer } from '../renderer/modules/visualizer.js';
 
 test('utils formatting and helper functions behave accurately', () => {
   assert.equal(fmt(0), '0:00');
@@ -73,6 +73,169 @@ test('vizResample resamples arbitrary input lengths cleanly', () => {
   assert.equal(res[47], 2);
   for (const v of res) assert.ok(Number.isFinite(v) && v >= 0);
   assert.deepEqual(Array.from(vizResample([], 4)), [0, 0, 0, 0]);
+});
+
+test('stepVizAutosens freezes sensitivity on silence and clamps safely', () => {
+  const paused = stepVizAutosens(2.5, false, false, true, 1);
+  assert.equal(paused.autosens, 2.5);
+  assert.equal(paused.sensInit, true);
+
+  const shrunk = stepVizAutosens(2.5, true, true, true, 1);
+  assert.ok(shrunk.autosens < 2.5);
+  assert.equal(shrunk.sensInit, false);
+
+  const capped = stepVizAutosens(15, false, true, true, 1);
+  assert.equal(capped.autosens, 12);
+
+  const floored = stepVizAutosens(0.001, true, true, false, 1);
+  assert.equal(floored.autosens, 0.02);
+});
+
+test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume, and draws wave mode', () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  const origPerfDesc = Object.getOwnPropertyDescriptor(globalThis.performance, 'now');
+
+  let fakeNow = 1000;
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  let frameMaxBarRatio = 0;
+  let drawCalls = 0;
+
+  const mockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineJoin: 'round',
+    globalAlpha: 1,
+    save() {},
+    restore() {},
+    clearRect() { frameMaxBarRatio = 0; drawCalls++; },
+    fillRect() {},
+    beginPath() {},
+    arc() {},
+    moveTo() {},
+    lineTo() {},
+    bezierCurveTo() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    roundRect(x, y, w, h) {
+      // Bar rects extend down to canvas.height (800), peak caps are small 2-3px pills.
+      if (h > 6 && y < 800) {
+        const visibleH = 800 - y;
+        const maxH = 800 * 0.26;
+        const ratio = visibleH / maxH;
+        if (ratio > frameMaxBarRatio) frameMaxBarRatio = ratio;
+      }
+    },
+    rect(x, y, w, h) { this.roundRect(x, y, w, h); },
+    createLinearGradient() { return { addColorStop() {} }; }
+  };
+
+  const mockCanvas = {
+    width: 1000,
+    height: 800,
+    getContext() { return mockCtx; }
+  };
+  const artGlowEl = { style: {} };
+
+  try {
+    Object.defineProperty(globalThis.performance, 'now', {
+      configurable: true,
+      writable: true,
+      value: () => fakeNow
+    });
+    globalThis.window = {
+      innerWidth: 1000,
+      innerHeight: 800,
+      devicePixelRatio: 1,
+      addEventListener() {}
+    };
+    globalThis.document = {
+      hidden: false,
+      hasFocus: () => true,
+      body: { classList: { contains: () => false, toggle() {} } },
+      documentElement: { style: { setProperty() {} } },
+      addEventListener() {}
+    };
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      rafQueue.delete(id);
+    };
+
+    const tickFrame = (stepMs = 17) => {
+      fakeNow += stepMs;
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(fakeNow);
+    };
+
+    const viz = createVisualizer({
+      canvas: mockCanvas,
+      getExpanded: () => true,
+      getAccentRgb: () => '167, 139, 250',
+      getSidebarEl: () => ({ getBoundingClientRect: () => ({ right: 200 }) }),
+      artGlowEl
+    });
+
+    viz.applyVisualizer(true);
+    viz.setPlaying(true);
+    const steadyBands = new Array(48).fill(0.08);
+    for (let f = 0; f < 10; f++) {
+      viz.setLevels({ bands: steadyBands });
+      tickFrame(17);
+    }
+    const ratioWhilePlaying = frameMaxBarRatio;
+    assert.ok(ratioWhilePlaying > 0.05 && ratioWhilePlaying < 0.95, `unexpected playing ratio: ${ratioWhilePlaying}`);
+    assert.ok(rafQueue.size > 0, 'rAF should stay active while playing');
+
+    // Pause: should continue decaying across multiple frames before stopping rAF.
+    viz.setPlaying(false);
+    tickFrame(17);
+    const ratioRightAfterPause = frameMaxBarRatio;
+    assert.ok(ratioRightAfterPause > 0.02, `paused visualizer should not drop to 0 in one frame (got ${ratioRightAfterPause})`);
+    assert.ok(rafQueue.size > 0, 'rAF should continue running during smooth decay');
+
+    let framesToSettle = 0;
+    while (rafQueue.size > 0 && framesToSettle < 120) {
+      tickFrame(20);
+      framesToSettle++;
+    }
+    assert.equal(rafQueue.size, 0, 'rAF should stop once pause decay finishes');
+    assert.ok(framesToSettle >= 3 && framesToSettle < 120, `expected smooth multi-frame settle, got ${framesToSettle}`);
+
+    // Resume BEFORE new audio samples arrive: bars must NOT spike to ceiling.
+    viz.setPlaying(true);
+    for (let f = 0; f < 5; f++) {
+      tickFrame(17);
+      assert.ok(frameMaxBarRatio < 0.15, `pre-sample resume frame should stay near zero, got ${frameMaxBarRatio}`);
+    }
+    for (let f = 0; f < 6; f++) {
+      viz.setLevels({ bands: steadyBands });
+      tickFrame(17);
+      assert.ok(frameMaxBarRatio < 0.95, `resume must not spike to ceiling, got ${frameMaxBarRatio}`);
+    }
+
+    // Wave mode renders cleanly without throwing.
+    const drawsBeforeWave = drawCalls;
+    viz.applyVizParams({ vizStyle: 'wave' });
+    tickFrame(17);
+    assert.ok(drawCalls > drawsBeforeWave, 'wave mode frame should draw cleanly');
+  } finally {
+    if (origPerfDesc) Object.defineProperty(globalThis.performance, 'now', origPerfDesc);
+    else delete globalThis.performance.now;
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCaf;
+  }
 });
 
 test('computeLyricsActiveIndex and fmtOffsetSec handle positive/negative timing offsets', () => {
