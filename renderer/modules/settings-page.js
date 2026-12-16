@@ -246,7 +246,7 @@ export function renderSettingsPage(deps) {
   const engineRow = row(general, '再生エンジン');
   const engineSel = document.createElement('select');
   engineSel.className = 'settings-select';
-  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・推奨）'], ['mpv', 'mpvエンジン（軽量・直接再生）']]) {
+  for (const [val, label] of [['guest', 'ゲストエンジン（公式ページで再生・MV対応）'], ['mpv', 'mpvエンジン（超軽量・cavaビジュアライザー対応）']]) {
     const o = document.createElement('option');
     o.value = val;
     o.textContent = label;
@@ -257,7 +257,7 @@ export function renderSettingsPage(deps) {
   engineRow.appendChild(engineSel);
   const engineNote = document.createElement('p');
   engineNote.className = 'modal-status';
-  engineNote.textContent = 'ゲストエンジン（推奨）：公式ページで再生します。ログイン・履歴の同期やビジュアライザーがそのまま効きます。mpvは軽量な直接再生で音程だけを変えられますが、ビジュアライザー等のゲスト側機能は使えません。切り替えは次の曲から適用されます。';
+  engineNote.textContent = 'mpvエンジン：裏の公式ページを起動せず最小メモリで直接再生します。イコライザー・音量均一化・無音スキップ・音程（フォルマント維持）・フェードイン・ビジュアライザー（cava）に対応します。ゲストエンジン：動画再生（MV表示）や音声出力デバイス選択に対応します。切り替えは次の曲から適用されます。';
   general.appendChild(engineNote);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });

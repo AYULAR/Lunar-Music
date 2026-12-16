@@ -55,6 +55,7 @@ const {
   guestPause,
   guestPlay,
   guestSetVideoChrome,
+  guestSetHeadlessUi,
   guestGetQueue,
   guestInstallStatsGuard,
   guestSetRecordHistory,
@@ -93,6 +94,8 @@ const {
 } = require('./src/main/innertube-parsers');
 const { createQueueManager } = require('./src/main/queue');
 const { createDiscordClient } = require('./src/main/discord');
+const { buildMpvAudioFilters, computeMpvPitchConfig } = require('./src/main/mpv-audio');
+const { createMpvVisualizer } = require('./src/main/mpv-visualizer');
 const { apiRepeatModeOf, createApiServer } = require('./src/main/api-server');
 const { createTtlCache } = require('./src/main/cache');
 const { createDiskCache } = require('./src/main/disk-cache');
@@ -162,10 +165,19 @@ let lastDebugKey = '';
 
 let videoMode = false;
 let videoBounds = null;
+let lastGuestHeadless = null;
+function syncGuestHeadless(force = false) {
+  if (!guestReady()) return;
+  const want = !videoMode && mode !== 'browse';
+  if (!force && want === lastGuestHeadless) return;
+  lastGuestHeadless = want;
+  runInGuest(guest, guestSetHeadlessUi, want).catch(() => {});
+}
 function relayout() {
   if (!win || !guest) return;
   if (videoMode && videoBounds) {
     guest.setBounds(videoBounds);
+    syncGuestHeadless();
     return;
   }
   const { width, height } = win.getContentBounds();
@@ -176,6 +188,7 @@ function relayout() {
     // A 2x2 view keeps the <video> alive while our own UI fills the window.
     guest.setBounds({ x: 0, y: 0, width: 2, height: 2 });
   }
+  syncGuestHeadless();
 }
 
 function setMode(next) {
@@ -435,6 +448,8 @@ function createWindow() {
       runInGuest(guest, guestInstallStatsGuard);
       runInGuest(guest, guestSetRecordHistory, st.recordYtmHistory !== false);
       guestVizEnabledSent = null;
+      lastGuestHeadless = null;
+      syncGuestHeadless(true);
       runInGuest(guest, guestInstallVisualizer).then(() => syncGuestVisualizerActive());
       if (!restoringPlayback) {
         runInGuest(guest, guestSetVolume, st.volume != null ? st.volume : 0.8);
@@ -590,7 +605,7 @@ async function playerPlay() {
   return r;
 }
 async function playerPause() {
-  if (useMpv()) { mpvSend(['set_property', 'pause', true]); return true; }
+  if (useMpv()) { clearMpvFade(); mpvSend(['set_property', 'pause', true]); return true; }
   if (!guestReady()) return false;
   const r = await runInGuest(guest, guestPause);
   await pushStateNow();
@@ -606,7 +621,7 @@ async function playerSetVolume01(vol) {
   const v = Math.max(0, Math.min(1, Number(vol) || 0));
   saveSettings({ volume: v });
   lastVolumeApplyAt = Date.now();
-  if (useMpv()) { mpvSend(['set_property', 'volume', Math.round(v * 100)]); return true; }
+  if (useMpv()) { clearMpvFade(); mpvSend(['set_property', 'volume', Math.round(v * 100)]); return true; }
   if (!guestReady()) return false;
   return runInGuest(guest, guestSetVolume, v);
 }
@@ -637,7 +652,7 @@ async function applyPlaybackRate() {
   const semis = Math.round(Number(st.pitchSemitones) || 0);
   if (useMpv()) {
     mpvSend(['set_property', 'speed', tempo]);
-    mpvSend(['set_property', 'pitch', Math.pow(2, semis / 12)]);
+    applyMpvAudioSettings(st);
     return true;
   }
   if (!guestReady()) return false;
@@ -803,6 +818,38 @@ let playedStack = [];
 let mpvRepeat = 'off';
 let mpvShuffle = false;
 const mpvState = { paused: true, currentTime: 0, duration: 0, volume: 80, muted: false, speed: 1 };
+let mpvTrackLoudnessDb = null;
+let mpvFadeTimer = null;
+function clearMpvFade() {
+  if (mpvFadeTimer) {
+    clearInterval(mpvFadeTimer);
+    mpvFadeTimer = null;
+  }
+}
+function applyMpvAudioSettings(st = loadSettings()) {
+  if (!mpvClient) return;
+  const { mpvPitchProp } = computeMpvPitchConfig(st);
+  const af = buildMpvAudioFilters(st, mpvTrackLoudnessDb);
+  mpvSend(['set_property', 'pitch', mpvPitchProp]);
+  mpvSend(['set_property', 'af', af]);
+}
+function startMpvFadeIn(targetVol01, fadeInSec) {
+  clearMpvFade();
+  const secs = Number(fadeInSec) || 0;
+  if (secs <= 0 || !mpvClient) return;
+  const target = Math.max(0, Math.min(1, Number(targetVol01) != null ? Number(targetVol01) : 0.8));
+  const steps = Math.max(4, Math.min(40, Math.round(secs * 15)));
+  const stepMs = Math.max(30, Math.round((secs * 1000) / steps));
+  let step = 0;
+  mpvSend(['set_property', 'volume', 0]);
+  mpvFadeTimer = setInterval(() => {
+    if (!mpvClient) { clearMpvFade(); return; }
+    step++;
+    const v = target * Math.min(1, step / steps);
+    mpvSend(['set_property', 'volume', Math.round(v * 100)]);
+    if (step >= steps) clearMpvFade();
+  }, stepMs);
+}
 function useMpv() {
   return loadSettings().playbackEngine === 'mpv' && mpvMeta;
 }
@@ -828,7 +875,10 @@ function mpvEvent(msg) {
   if (msg.event === 'property-change') {
     if (msg.name === 'time-pos') mpvState.currentTime = msg.data || 0;
     else if (msg.name === 'duration') mpvState.duration = msg.data || 0;
-    else if (msg.name === 'pause') mpvState.paused = !!msg.data;
+    else if (msg.name === 'pause') {
+      mpvState.paused = !!msg.data;
+      syncMpvVisualizerActive();
+    }
     else if (msg.name === 'volume') mpvState.volume = msg.data || 0;
     else if (msg.name === 'mute') mpvState.muted = !!msg.data;
     else if (msg.name === 'speed') mpvState.speed = msg.data || 1;
@@ -858,7 +908,7 @@ async function ensureMpv(wantVideo) {
     if (process.platform !== 'win32') { try { fs.unlinkSync(sock); } catch { /* ignore */ } }
     const args = ['--idle=yes'];
     if (!want) args.push('--no-video', '--ytdl-format=bestaudio');
-    args.push(`--input-ipc-server=${sock}`, '--really-quiet');
+    args.push('--audio-client-name=lunar-music-mpv', `--input-ipc-server=${sock}`, '--really-quiet');
     const bin = process.env.MPV_PATH || 'mpv';
     const proc = spawn(bin, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
     mpvProc = proc;
@@ -915,7 +965,7 @@ async function ensureMpv(wantVideo) {
     const st = loadSettings();
     mpvSend(['set_property', 'volume', Math.round((st.volume != null ? st.volume : 0.8) * 100)]);
     mpvSend(['set_property', 'speed', Number(st.playbackRate) || 1]);
-    mpvSend(['set_property', 'pitch', Math.pow(2, Math.round(Number(st.pitchSemitones) || 0) / 12)]);
+    applyMpvAudioSettings(st);
     return true;
   })().finally(() => { mpvStartPromise = null; });
   return mpvStartPromise;
@@ -948,9 +998,28 @@ function playMpvItem(item, fromPrev) {
   mpvState.currentTime = 0;
   mpvState.duration = 0;
   mpvState.paused = false;
+  mpvTrackLoudnessDb = null;
+  const st = loadSettings();
+  applyMpvAudioSettings(st);
+  if (Number(st.fadeInSec) > 0) {
+    startMpvFadeIn(st.volume != null ? st.volume : 0.8, st.fadeInSec);
+  } else {
+    clearMpvFade();
+  }
   const pl = item.playlistId && /^[A-Za-z0-9_-]{2,80}$/.test(String(item.playlistId)) ? `&list=${item.playlistId}` : '';
   const url = `https://music.youtube.com/watch?v=${item.id}${pl}`;
   mpvSend(['loadfile', `ytdl://${url}`, 'replace']);
+  if (st.loudnessNormalize) {
+    const vid = item.id;
+    getBestInnertube().then((yt) => yt.music.getInfo(vid)).then((info) => {
+      const db = info && info.player_config && info.player_config.audio_config && info.player_config.audio_config.loudness_db;
+      if (mpvMeta && mpvMeta.id === vid && Number.isFinite(Number(db)) && loadSettings().loudnessNormalize) {
+        mpvTrackLoudnessDb = Number(db);
+        applyMpvAudioSettings(loadSettings());
+      }
+    }).catch(() => {});
+  }
+  syncMpvVisualizerActive();
   loadRadioQueue(item.id);
 }
 async function mpvAdvance(dir) {
@@ -1691,6 +1760,24 @@ ipcMain.handle('set-settings', async (_e, patch) => {
     if (patch.visualizer === true && guestReady()) await runInGuest(guest, guestInstallVisualizer);
     syncGuestVisualizerActive();
   }
+  if (patch && patch.playbackEngine === 'mpv') {
+    if (guestReady()) runInGuest(guest, guestPause).catch(() => {});
+  } else if (patch && patch.playbackEngine === 'guest') {
+    mpvViz.stop();
+    clearMpvFade();
+    if (mpvClient) mpvSend(['set_property', 'pause', true]);
+    if (guest && !guest.webContents.isDestroyed()) {
+      const u = guest.webContents.getURL();
+      if (!u || u === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+    }
+  }
+  if (next.playbackEngine === 'mpv' && mpvClient) {
+    if (patch && (patch.eqEnabled !== undefined || patch.eqGains !== undefined || patch.preampDb !== undefined
+        || patch.limiter !== undefined || patch.loudnessNormalize !== undefined || patch.skipSilence !== undefined
+        || patch.pitchSemitones !== undefined || patch.pitchPreserveFormant !== undefined)) {
+      applyMpvAudioSettings(next);
+    }
+  }
   if (guestReady()) {
     if (Number(next.pitchSemitones)) await ensureGuestPitchShifter(guest);
     await runInGuest(guest, guestApplyAudio, next);
@@ -1775,7 +1862,25 @@ function kickVizSampleLoop() {
   vizSampleTimer = null;
   vizSampleLoop();
 }
+const mpvViz = createMpvVisualizer({
+  getUserDataDir: () => app.getPath('userData'),
+  onLevels: (lv) => safeSend('visualizer-levels', lv)
+});
+function syncMpvVisualizerActive() {
+  const st = loadSettings();
+  const want = st.playbackEngine === 'mpv'
+    && !!mpvMeta
+    && !mpvState.paused
+    && vizActive
+    && st.visualizer !== false
+    && st.lowPowerMode !== true
+    && st.reduceMotion !== true
+    && !winMinimized
+    && winVisible;
+  mpvViz.sync(want);
+}
 function syncGuestVisualizerActive() {
+  syncMpvVisualizerActive();
   if (!guestReady()) return;
   const st = loadSettings();
   const want = st.visualizer !== false
@@ -2195,6 +2300,8 @@ app.on('will-quit', () => {
   try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
   if (vizSampleTimer) { clearTimeout(vizSampleTimer); vizSampleTimer = null; }
   clearSleepFade();
+  clearMpvFade();
+  mpvViz.stop();
   if (activeDownloadProc) { try { activeDownloadProc.kill(); } catch {} activeDownloadProc = null; }
   if (mpvProc) {
     try { mpvSend(['quit']); } catch {}
