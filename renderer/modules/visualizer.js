@@ -112,7 +112,11 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
 
   function updateSidebarLeft() {
     const sideEl = getSidebarEl ? getSidebarEl() : null;
-    cachedSidebarRight = sideEl ? sideEl.getBoundingClientRect().right : 0;
+    const next = sideEl ? sideEl.getBoundingClientRect().right : 0;
+    if (next !== cachedSidebarRight) {
+      cachedSidebarRight = next;
+      cachedGradKey = '';
+    }
   }
 
   function sizeVizCanvas() {
@@ -539,6 +543,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     applyVizParams,
     setLevels,
     resetAutosens,
-    sizeVizCanvas
+    sizeVizCanvas,
+    updateLayout: updateSidebarLeft
   };
 }

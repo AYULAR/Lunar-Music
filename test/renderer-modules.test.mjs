@@ -114,6 +114,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
   let nextRafId = 1;
   const rafQueue = new Map();
   let frameMaxBarRatio = 0;
+  let frameMinBarX = Infinity;
   let drawCalls = 0;
 
   const mockCtx = {
@@ -124,7 +125,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     globalAlpha: 1,
     save() {},
     restore() {},
-    clearRect() { frameMaxBarRatio = 0; drawCalls++; },
+    clearRect() { frameMaxBarRatio = 0; frameMinBarX = Infinity; drawCalls++; },
     fillRect() {},
     beginPath() {},
     arc() {},
@@ -135,6 +136,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     fill() {},
     stroke() {},
     roundRect(x, y, w, h) {
+      if (x < frameMinBarX) frameMinBarX = x;
       if (y < 800) {
         const visibleH = 800 - y;
         const maxH = 800 * 0.26;
@@ -188,11 +190,12 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
       for (const [, cb] of entries) cb(fakeNow);
     };
 
+    let sidebarRight = 200;
     const viz = createVisualizer({
       canvas: mockCanvas,
       getExpanded: () => true,
       getAccentRgb: () => '167, 139, 250',
-      getSidebarEl: () => ({ getBoundingClientRect: () => ({ right: 200 }) }),
+      getSidebarEl: () => ({ getBoundingClientRect: () => ({ right: sidebarRight }) }),
       artGlowEl
     });
 
@@ -233,6 +236,13 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
       tickFrame(17);
       assert.ok(frameMaxBarRatio < 0.95, `resume must not spike to ceiling, got ${frameMaxBarRatio}`);
     }
+
+    // Theater mode hides sidebar (right becomes 0): updateLayout moves bars to left screen edge.
+    assert.ok(frameMinBarX >= 200, `bars should start right of sidebar before theater mode (got ${frameMinBarX})`);
+    sidebarRight = 0;
+    viz.updateLayout();
+    tickFrame(17);
+    assert.ok(frameMinBarX < 20, `bars should extend to left edge in theater mode (got ${frameMinBarX})`);
 
     // Wave mode renders cleanly without throwing.
     const drawsBeforeWave = drawCalls;

@@ -332,6 +332,7 @@ function toggleTheater(force) {
     theaterCameFromExpanded = document.body.classList.contains('expanded');
     if (!theaterCameFromExpanded) openExpanded();
     document.body.classList.toggle('theater', true);
+    viz.updateLayout();
     syncTheaterBtn();
     requestAnimationFrame(updateTheaterTitleScroll);
     return;
@@ -344,6 +345,7 @@ function toggleTheater(force) {
     return;
   }
   document.body.classList.toggle('theater', false);
+  viz.updateLayout();
   syncTheaterBtn();
   requestAnimationFrame(updateTheaterTitleScroll);
 }
