@@ -723,7 +723,7 @@ body:not(.has-art) #miniArt { visibility: hidden; }
 }
 body:not(.browsing) #sidePanel, body.expanded #sidePanel { bottom: 0; }
 @keyframes panelIn { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
-#sidePanel.closing { animation: panelOut .26s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+#sidePanel.closing { animation: panelOut .14s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
 @keyframes panelOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(28px); } }
 .side-panel-head {
   display: flex; align-items: center; justify-content: space-between;

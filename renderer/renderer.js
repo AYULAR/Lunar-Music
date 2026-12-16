@@ -2056,7 +2056,7 @@ function closeSidePanel() {
     sidePanelCloseTimer = null;
     els.sidePanel.hidden = true;
     els.sidePanel.classList.remove('closing');
-  }, reduceMotionSetting ? 0 : 260);
+  }, (reduceMotionSetting || lowPowerSetting) ? 0 : 140);
 }
 function openSidePanelShell(type, title) {
   panelType = type;
