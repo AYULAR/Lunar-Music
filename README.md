@@ -5,9 +5,8 @@
 <h1 align="center">Lunar Music</h1>
 
 <p align="center">
-  <strong>An unofficial YouTube Music desktop client with a moonlit-glass design.</strong><br>
-  A custom UI layered over the real YouTube Music page — artwork-first playback,
-  an editable queue, synced lyrics, a live visualizer, and more, all in one window.
+  <strong>A cozy little YouTube Music player for your desktop.</strong><br>
+  Big artwork, an editable queue, lyrics that follow along, and a visualizer that dances to the music.
 </p>
 
 <p align="center">
@@ -22,8 +21,7 @@
 </p>
 
 > **Unofficial fan project.** Not affiliated with Google or YouTube.
-> YouTube Music and YouTube are trademarks of Google LLC.
-> All artwork, titles and metadata belong to their respective owners.
+> All artwork and metadata belong to their respective owners.
 
 <p align="center">
   <img src="screenshots/player-dark.jpg" alt="Expanded player (dark theme)" width="860">
@@ -38,94 +36,80 @@
 ### Screenshots
 
 <p align="center"><img src="screenshots/home-dark.jpg" alt="Home feed (dark theme)" width="860"></p>
-<p align="center"><em>Home feed (dark theme)</em></p>
+<p align="center"><em>Home feed</em></p>
 
 <p align="center"><img src="screenshots/theater.jpg" alt="Theater mode (light theme)" width="860"></p>
-<p align="center"><em>Theater mode — the expanded player, alone and large (light theme)</em></p>
+<p align="center"><em>Theater mode — just the song, big and alone</em></p>
 
 ### Features
 
-**Player**
+**The player**
 
-- Artwork-first expanded player that follows each thumbnail's own aspect ratio, plus a **theater mode** that presents the current song large and alone — made for a second monitor
-- Cava-style **audio visualizer** (bars or wave) with presets and fine controls for intensity, sensitivity, response, contrast, ceiling, bar size/count, and accent / gaming / custom colors
-- **A-B section repeat** with the range shown on the seek bar (press once for A, again for B, again to clear; seeking outside the range also clears it)
-- **Pitch / key change** in whole semitones (±12). In the default guest engine the pitch is shifted on our side of the audio path so the tempo stays put; the mpv engine shifts pitch natively
-- Sleep timer (minutes, with fade-out pause, or end of track), speed control, shuffle/repeat (with repeat-one badge), like sync, OS media keys (optional), and a share button that copies the track's YouTube link
+- Big artwork, big vibes — plus a theater mode made for your second monitor
+- A live visualizer that dances along (bars or waves, tune it your way)
+- Loop your favorite part with A-B repeat — the range shows right on the seek bar
+- Change the key in whole semitones, tempo untouched
+- Sleep timer, speed, shuffle/repeat, likes, and a share button that copies the link
 
 **Queue & lyrics**
 
-- One unified, editable queue: play-next inserts into the generated queue and keeps your place; remove, move-to-front, clear, and **drag to reorder** — including the current and already-played rows
-- Synced lyrics with active-line highlighting and auto-scroll (LRCLIB when available, YouTube Music lyrics as fallback)
-- Queue/lyrics side panels that slide in and out
+- A queue you can actually edit: drag songs around, play next, remove, clear
+- Synced lyrics with the current line lit up as it plays
 
-**Discovery & library**
+**Finding music**
 
-- Home feed with infinite scroll and quick picks
-- Search with filter chips, rich suggestions, recent searches (with per-item delete) and recent plays; exact "artist + title" matches surface first
-- Artist / album / playlist pages, library, and playback history unified on your signed-in YouTube Music account history (with per-item deletion)
-- Your own playlists: create, rename, describe, add/remove tracks, delete — and save other people's playlists to your library
+- Home feed, quick picks, and search that puts the exact artist + title match first
+- Artist, album and playlist pages, your library, and your real YouTube Music history
+- Manage your own playlists, and save other people's to your library
 
-**Audio & extras**
+**Sound & extras**
 
-- 5-band EQ with presets, preamp, limiter, fade-in, skip-silence, and output-device selection
-- Downloads powered by bundled `yt-dlp` + `ffmpeg` (Windows builds)
-- Ad filtering on the built-in browser engine
-- Optional Discord Rich Presence (bring your own Discord application ID)
-- Local HTTP API (`/api/v1`, Pear Desktop compatible) and the bundled `lunarctl` CLI
+- 5-band EQ, downloads built in (Windows), ad filtering, and a local API + CLI (`lunarctl`) for your widgets
+- Optional Discord Rich Presence with your own app ID
 
-**Customization**
+**Make it yours**
 
-- Dark / light / OS-following themes with artwork-driven accent colors
-- Keyboard shortcuts are fully remappable (press `?` in the app for the list, then "change keys" there)
-- Startup splash, moon-phase sidebar widget, ambient clock toggle, and playback resume (track, position and queue restored, paused)
+- Dark/light themes that tint themselves from the artwork
+- Remappable keyboard shortcuts — press `?` in the app for the list
+- A tiny moon-phase widget in the sidebar, a startup splash, and resume right where you left off (paused, no blasting surprise audio)
 
 ### Download
 
-Grab the latest build from [GitHub Releases](https://github.com/AYULAR/Lunar-Music/releases) — Windows (installer + portable), macOS, and Linux builds are produced by GitHub Actions.
+Latest builds are on [GitHub Releases](https://github.com/AYULAR/Lunar-Music/releases) for Windows (installer + portable), macOS and Linux.
 
 > Windows builds are unsigned: when SmartScreen warns, choose **More info → Run anyway**.
 
-On first launch the app opens the official YouTube Music page in Browse mode — sign in there once and the session persists. Playback works without signing in; sign-in is only needed for library/history features.
+First launch opens the official YouTube Music page in Browse mode — sign in once and it sticks. Playback works without an account; sign-in is only for library/history sync.
 
 ### Run from source
 
-Requires Node.js 20 or newer.
+Needs Node.js 20+:
 
 ```sh
 npm install
 npm start
 ```
 
-Optional: an alternative **mpv playback engine** can be selected in Settings (requires `mpv` on your PATH). The default guest engine plays through the hidden official page.
-
 ### Local API & CLI
 
-Enable **API server** in Settings and Lunar serves a Pear Desktop–compatible HTTP API on `http://127.0.0.1:26538/api/v1` (loopback only, no auth), so existing widgets and tools (Stream Deck, oh-my-posh segments, status bars) can talk to it. Lunar extensions: `GET /state`, `POST /play-song`, `POST /focus`.
+Turn on **API server** in Settings and Lunar serves a Pear-compatible local API on `127.0.0.1:26538` — handy for status bars, Stream Deck buttons, and the like. There's also a small CLI:
 
 ```sh
-node tools/lunarctl.mjs status              # now playing / state
-node tools/lunarctl.mjs play YOASOBI 怪物    # search & play the first hit
-node tools/lunarctl.mjs volume 40
-node tools/lunarctl.mjs queue add YOASOBI 群青
+node tools/lunarctl.mjs status
+node tools/lunarctl.mjs play YOASOBI 怪物
 ```
 
-### Architecture
+### Under the hood
 
-- `main.js` — Electron main process. Owns the window and a hidden `WebContentsView` running the official `music.youtube.com` page (login + playback), polls playback state, serves catalog data via InnerTube (`youtubei.js`, `WEB_REMIX`), handles downloads, the local API, and Discord IPC.
-- `preload.js` — the `window.lunar` bridge between main and renderer.
-- `renderer/` — the custom UI (player, search, library, queue, lyrics, settings).
-
-Playback history is unified on your signed-in **YouTube Music** account history (`FEmusic_history`); the main process registers each play explicitly because the hidden guest page's own history ping is unreliable.
+Electron app: a hidden official YouTube Music page handles login and playback, while our own UI (search, library, queue, lyrics) sits on top powered by InnerTube data. There's also an optional mpv playback engine in Settings if you'd rather skip the browser page.
 
 ### Development
 
 ```sh
-npm run check   # syntax-check main / preload / renderer
-npm start       # run in dev mode
+npm run check   # syntax-check the sources
 ```
 
-Release builds are produced by `.github/workflows/release.yml` on `v*` tags (electron-builder). Windows builds bundle `yt-dlp`/`ffmpeg` from `build-resources/yt-dlp/` (see the workflow for the fetch steps).
+Release builds come from `.github/workflows/release.yml` on `v*` tags.
 
 ---
 
@@ -133,95 +117,88 @@ Release builds are produced by `.github/workflows/release.yml` on `v*` tags (ele
 
 ## 日本語
 
-### 概要
+こんにちは！Lunar Musicは、YouTube Musicをデスクトップでもっと気持ちよく聴くための非公式クライアントです。実際のYouTube Musicページを裏側で再生しながら、独自のUIで検索・ライブラリ・キュー・歌詞などを楽しめます。
 
-Lunar Musicは、YouTube Musicをデスクトップで使うための非公式クライアントです。実際の `music.youtube.com` ページを裏側で再生しながら、検索・ライブラリ・キュー・歌詞・設定を独自の「ムーンライトグラス」UIで提供します。ジャケットを中心にした再生画面、編集できるキュー、同期歌詞、ビジュアライザーなどを備えています。
+> **非公式のファンメイドプロジェクトです。** Google / YouTube とは関係ありません。ジャケットやメタデータの権利はそれぞれの権利者に帰属します。
 
-> **非公式のファンメイドプロジェクトです。** Google / YouTube とは関係ありません。「YouTube Music」「YouTube」は Google LLC の商標です。ジャケットやメタデータの権利はそれぞれの権利者に帰属します。
+### スクリーンショット
+
+上の画像がダークテーマの拡大プレイヤーです。こちらはホーム画面（ダーク）とシアターモード（ライト）です。
+
+<p align="center"><img src="screenshots/home-dark.jpg" alt="ホーム画面（ダーク）" width="860"></p>
+<p align="center"><img src="screenshots/theater.jpg" alt="シアターモード（ライト）" width="860"></p>
 
 ### 機能
 
 **プレイヤー**
 
-- サムネイル本来のアスペクト比に沿った拡大プレイヤーと、サブモニター向けに現在の曲だけを大きく表示する**シアターモード**
-- cava風**オーディオビジュアライザー**（バー／波形、プリセット、強さ・感度・応答速度・コントラスト・上限・バーの太さ/高さ/本数、アセント／ゲーミング／カスタムカラー）
-- シークバーに区間を表示する**A-B区間リピート**（1回でA、もう1回でB、もう1回で解除。区間外へのシークでも解除）
-- **音程（キー）変更**（±12半音・半音刻み）。ゲストエンジンではこちらの音声処理で音程だけを変え、速度は変わりません。mpvエンジンでは標準機能で音程のみを変更します
-- スリープタイマー（分指定はフェードアウトして一時停止／曲の終わりまで）、再生速度、シャッフル/リピート（1曲リピートバッジ付き）、いいね同期、OSメディアキー（任意）、曲のYouTubeリンクをコピーする共有ボタン
+- ジャケット大きめの拡大プレイヤーと、サブモニター向けのシアターモード
+- 曲に合わせて踊るビジュアライザー（バー／波形、好みに合わせて調整できます）
+- 好きな部分だけ繰り返すA-Bリピート。区間はシークバーに表示されます
+- 半音刻みのキー変更。速度はそのまま変わりません
+- スリープタイマー、再生速度、シャッフル/リピート、いいね、リンクをコピーする共有ボタン
 
 **キュー・歌詞**
 
-- 統合された編集可能なキュー：「次に再生」は生成済みキューに挿入されて再生位置が続きます。削除・先頭へ移動・すべて削除、そして**ドラッグ並べ替え**（再生中・再生済みの行も移動可能）
-- 同期歌詞（LRCLIBがある場合はそちら、なければYouTube Musicの歌詞）＋アクティブ行ハイライトと自動スクロール
-- 横からスライドインするキュー/歌詞サイドパネル
+- 並べ替えもできる編集可能なキュー（次に再生、削除、移動、クリア、ドラッグ並べ替え）
+- 同期歌詞。再生中の行がハイライトされます
 
-**探索・ライブラリ**
+**音楽を探す**
 
-- 無限スクロール対応のホームフィードとクイックピック
-- フィルタチップ、候補表示、最近の検索（1件ずつ削除可能）・最近再生を含む検索。「アーティスト名＋曲名」の完全一致は先頭に表示
-- アーティスト/アルバム/プレイリストの各ページ、ライブラリ、サインイン中のYouTube Musicアカウント履歴に統一した再生履歴（1件ずつ削除可能）
-- 自分のプレイリストの作成・名前変更・説明文・曲の追加/削除・削除。他人のプレイリストをライブラリに追加することも可能
+- ホームフィードとクイックピック
+- フィルタ付き検索。アーティスト名＋曲名の完全一致を優先表示し、最近の検索は1件ずつ消せます
+- アーティスト/アルバム/プレイリストのページ、ライブラリ、そして実際のYouTube Music再生履歴
+- 自分のプレイリストの作成・編集、他人のプレイリストをライブラリに追加
 
-**オーディオ・その他**
+**音・その他**
 
-- 5バンドEQ（プリセット）、プリアンプ、リミッター、フェードイン、無音スキップ、出力デバイス選択
-- 内蔵の `yt-dlp` + `ffmpeg` によるダウンロード（Windows版）
-- 内蔵ブラウザエンジンでの広告ブロック
-- Discord Rich Presence（任意。自分のDiscordアプリケーションIDを使用）
-- ローカルHTTP API（`/api/v1`、Pear Desktop互換）と同梱CLI `lunarctl`
+- 5バンドEQ、ダウンロード機能（Windows）、広告ブロック
+- ローカルAPIとCLI（`lunarctl`）で、ステータスバーやStream Deckから操作できます
+- Discord Rich Presence（任意。自分のDiscordアプリIDを使います）
 
 **カスタマイズ**
 
-- ダーク/ライト/OS追随テーマと、ジャケット由来のアクセントカラー
-- キーボードショートカットは全て変更可能（アプリ内で `?` を押して一覧を開き、そこから設定）
-- 起動スプラッシュ、サイドバーの月齢表示、時計表示のオンオフ、再生状態の復元（曲・位置・キューを一時停止状態で復元）
+- ジャケットの色に合わせたダーク/ライトテーマ
+- キーボードショートカットは全て変更可能（アプリで `?` を押すと一覧が出ます）
+- サイドバーの月齢表示、起動スプラッシュ、前回聴いていた場所から一時停止状態で再開
 
 ### ダウンロード
 
-最新版は [GitHub Releases](https://github.com/AYULAR/Lunar-Music/releases) から入手できます（Windowsインストーラー版＋ポータブル版、macOS版、Linux版をGitHub Actionsでビルドしています）。
+最新版は [GitHub Releases](https://github.com/AYULAR/Lunar-Music/releases) からどうぞ。Windows（インストーラー版＋ポータブル版）、macOS、Linux向けビルドがあります。
 
-> Windows版は未署名のため、SmartScreenの警告が出たら「詳細情報 → 実行」を選んでください。
+> Windows版は未署名です。SmartScreenの警告が出たら「詳細情報 → 実行」を選んでください。
 
-初回起動時はBrowseモードで公式のYouTube Musicページが開きます。そこで一度ログインすればセッションが保持されます。ログインしなくても再生は可能で、ログインが必要なのはライブラリや履歴の同期機能のみです。
+初回はBrowseモードで公式ページが開くので、そこで一度ログインすればOKです。ログインしなくても再生できます（必要なのはライブラリや履歴の同期だけです）。
 
 ### ソースから実行
 
-Node.js 20 以上が必要です。
+Node.js 20以上が必要です。
 
 ```sh
 npm install
 npm start
 ```
 
-任意：設定から代替の **mpv再生エンジン** に切り替えられます（`mpv` がPATHにある必要があります）。デフォルトは公式ページを使うゲストエンジンです。
-
 ### ローカルAPIとCLI
 
-設定で「APIサーバー」を有効にすると、Pear Desktop互換のHTTP APIが `http://127.0.0.1:26538/api/v1`（ループバックのみ、認証なし）で提供され、既存のウィジェットやツール（Stream Deck、oh-my-poshのセグメント、ステータスバーなど）から操作できます。Lunar独自の拡張として `GET /state`、`POST /play-song`、`POST /focus` があります。
+設定で「APIサーバー」を有効にすると、`127.0.0.1:26538` でPear互換のローカルAPIが使えます。
 
 ```sh
-node tools/lunarctl.mjs status              # 再生状態の確認
-node tools/lunarctl.mjs play YOASOBI 怪物    # 検索して1曲目を再生
-node tools/lunarctl.mjs volume 40
-node tools/lunarctl.mjs queue add YOASOBI 群青
+node tools/lunarctl.mjs status
+node tools/lunarctl.mjs play YOASOBI 怪物
 ```
 
-### アーキテクチャ
+### 仕組み
 
-- `main.js` — Electronメインプロセス。ウィンドウと公式ページ（`music.youtube.com`）を読み込む非表示の `WebContentsView` を持ち、再生状態のポーリング、InnerTube（`youtubei.js` / `WEB_REMIX`）によるカタログ取得、ダウンロード、ローカルAPI、Discord IPCを担当します。
-- `preload.js` — メインとレンダラーをつなぐ `window.lunar` ブリッジ。
-- `renderer/` — 独自UI（プレイヤー、検索、ライブラリ、キュー、歌詞、設定）。
-
-再生履歴はサインイン中の **YouTube Music** アカウント履歴（`FEmusic_history`）に統一されています。非表示ゲストページからの履歴通知が不安定なため、メイン側で明示的に登録しています。
+Electronアプリです。非表示の公式YouTube Musicページでログインと再生を行い、その上に独自UIを重ねています。カタログデータはInnerTubeから取得しています。設定からmpv再生エンジンに切り替えることもできます。
 
 ### 開発
 
 ```sh
-npm run check   # main / preload / renderer の構文チェック
-npm start       # 開発モードで起動
+npm run check   # ソースの構文チェック
 ```
 
-リリースビルドは `v*` タグで `.github/workflows/release.yml` がelectron-builderで生成します。Windows版に同梱する `yt-dlp` / `ffmpeg` は `build-resources/yt-dlp/` に配置します（取得手順はワークフローを参照）。
+リリースビルドは `v*` タグでGitHub Actionsが生成します。
 
 ---
 

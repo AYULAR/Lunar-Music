@@ -60,6 +60,10 @@
       <div class="sidebar-sec-title sidebar-sec-toggle" id="sidebarPlaylistsToggle" title="折り畳む"><span class="sidebar-sec-chevron">▾</span>プレイリスト <button id="sidebarNewPlaylistBtn" class="sidebar-add-btn" type="button" title="新しいプレイリスト" aria-label="新しいプレイリスト">＋</button></div>
       <div id="sidebarPlaylistItems"></div>
     </div>
+    <div class="lunar-phase" title="今日の月齢">
+      <svg class="phase-disc" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="phaseGrad" x1="0" y1="0" x2="1" y2="0"><stop id="phaseStopA" offset="50%" stop-color="rgba(255,255,255,.14)"/><stop id="phaseStopB" offset="100%" stop-color="#f2e3bb"/></linearGradient></defs><circle cx="12" cy="12" r="9" fill="url(#phaseGrad)"/></svg>
+      <span id="lunarPhaseLabel"></span>
+    </div>
     <div class="sidebar-foot" id="unofficialNote">Unofficial client</div>
   </aside>
 
