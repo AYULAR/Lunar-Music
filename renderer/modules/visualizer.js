@@ -52,7 +52,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   let cachedTop = 0;
   let cachedGradKey = '';
   let cachedGrad = null;
-  let cachedBarGrad = null;
   let cachedFloorGrad = null;
   let cachedCrestGrad = null;
   let lastDrawAt = 0;
@@ -164,17 +163,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     grad.addColorStop(0.55, `rgba(${gMid[0]}, ${gMid[1]}, ${gMid[2]}, ${isGaming ? '.78' : isLight ? '.58' : '.62'})`);
     grad.addColorStop(1, `rgba(${gTop[0]}, ${gTop[1]}, ${gTop[2]}, ${isGaming ? '.58' : isLight ? '.42' : '.46'})`);
 
-    const barGrad = ctx.createLinearGradient(0, vizCanvasH, Math.round(availW * 0.45), Math.max(0, vizCanvasH - maxH));
-    const bMid = isGaming
-      ? hslToRgb(baseHue + 45, 1, 0.56)
-      : hslToRgb(baseHue + 45, Math.min(1, Math.max(baseSat * 1.18, 0.46)), isLight ? Math.min(0.60, baseLight * 0.92) : Math.min(0.70, baseLight * 1.02));
-    const bTop = isGaming
-      ? hslToRgb(baseHue + 95, 1, 0.66)
-      : hslToRgb(baseHue + 95, Math.min(1, Math.max(baseSat * 1.12, 0.45)), isLight ? Math.min(0.72, baseLight + 0.12) : Math.min(0.82, baseLight + 0.20));
-    barGrad.addColorStop(0, `rgba(${gBot[0]}, ${gBot[1]}, ${gBot[2]}, ${isGaming ? '.95' : isLight ? '.82' : '.90'})`);
-    barGrad.addColorStop(0.55, `rgba(${bMid[0]}, ${bMid[1]}, ${bMid[2]}, ${isGaming ? '.80' : isLight ? '.62' : '.66'})`);
-    barGrad.addColorStop(1, `rgba(${bTop[0]}, ${bTop[1]}, ${bTop[2]}, ${isGaming ? '.62' : isLight ? '.46' : '.52'})`);
-
     const floorH = Math.round(vizCanvasH * 0.18);
     const floorGrad = ctx.createLinearGradient(0, vizCanvasH, 0, vizCanvasH - floorH);
     floorGrad.addColorStop(0, `rgba(${partsRgb[0]}, ${partsRgb[1]}, ${partsRgb[2]}, ${isLight ? '.26' : '.30'})`);
@@ -190,7 +178,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     crestGrad.addColorStop(1, `rgba(${cC[0]}, ${cC[1]}, ${cC[2]}, .78)`);
 
     cachedGrad = grad;
-    cachedBarGrad = barGrad;
     cachedFloorGrad = floorGrad;
     cachedCrestGrad = crestGrad;
     cachedGradKey = gradKey;
@@ -350,7 +337,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       ctx.stroke();
     } else {
       const radius = Math.min(bw / 2, 6);
-      ctx.fillStyle = cachedBarGrad;
+      ctx.fillStyle = cachedGrad;
       ctx.beginPath();
       let hasBars = false;
       for (let i = 0; i < bars; i++) {
