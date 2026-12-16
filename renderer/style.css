@@ -1006,6 +1006,7 @@ body:not(.browsing) #sidePanel { width: min(46%, 560px); }
   padding: 12px 10px 2px; font-size: 11px; color: var(--sub); letter-spacing: .06em;
 }
 body.hide-moon .lunar-phase { display: none; }
+body.hide-moon .sidebar-foot { margin-top: auto; }
 .phase-disc { width: 22px; height: 22px; flex: none; filter: drop-shadow(0 0 6px rgba(255,240,200,.35)); }
 #miniSeekFill { position: relative; }
 #miniSeekFill::after {
