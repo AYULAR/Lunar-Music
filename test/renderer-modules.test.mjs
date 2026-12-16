@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   fmt, fmtSpeed, fmtSemis, pageScrollKey, barePlId,
-  hiResThumb, ytimgDowngrade, parseHexRgb, rgbToHsl, hslToRgb, greeting
+  hiResThumb, ytimgDowngrade, parseHexRgb, rgbToHsl, hslToRgb, greeting,
+  fmtOffsetSec, computeLyricsActiveIndex
 } from '../renderer/modules/utils.js';
 import {
   KEY_ACTIONS, bindingFor, displayKey, keyDescriptor
@@ -72,4 +73,20 @@ test('vizResample resamples arbitrary input lengths cleanly', () => {
   assert.equal(res[47], 2);
   for (const v of res) assert.ok(Number.isFinite(v) && v >= 0);
   assert.deepEqual(Array.from(vizResample([], 4)), [0, 0, 0, 0]);
+});
+
+test('computeLyricsActiveIndex and fmtOffsetSec handle positive/negative timing offsets', () => {
+  const synced = [{ t: 5, text: 'A' }, { t: 10, text: 'B' }, { t: 15, text: 'C' }];
+  assert.equal(computeLyricsActiveIndex([], 5, 0), -1);
+  assert.equal(computeLyricsActiveIndex(synced, 2, 0), 0);
+  assert.equal(computeLyricsActiveIndex(synced, 10, 0), 1);
+  // +1.0s offset delays lyric transition until 11.0s
+  assert.equal(computeLyricsActiveIndex(synced, 10.5, 1.0), 0);
+  assert.equal(computeLyricsActiveIndex(synced, 11.0, 1.0), 1);
+  // -1.0s offset advances lyric transition to 9.0s
+  assert.equal(computeLyricsActiveIndex(synced, 9.0, -1.0), 1);
+
+  assert.equal(fmtOffsetSec(0), '±0.00s');
+  assert.equal(fmtOffsetSec(0.25), '+0.25s');
+  assert.equal(fmtOffsetSec(-0.5), '-0.50s');
 });

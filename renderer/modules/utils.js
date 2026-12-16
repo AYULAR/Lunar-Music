@@ -83,3 +83,20 @@ export function greeting(hour = new Date().getHours()) {
   if (hour >= 11 && hour < 17) return 'こんにちは';
   return 'こんばんは';
 }
+
+export function fmtOffsetSec(sec) {
+  const rounded = Math.round((Number(sec) || 0) * 100) / 100;
+  if (Math.abs(rounded) < 1e-4) return '±0.00s';
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}s`;
+}
+
+export function computeLyricsActiveIndex(synced, posSec, offsetSec = 0) {
+  if (!Array.isArray(synced) || !synced.length) return -1;
+  const effectivePos = (Number(posSec) || 0) - (Number(offsetSec) || 0);
+  let idx = -1;
+  for (let i = 0; i < synced.length; i++) {
+    if (synced[i].t <= effectivePos) idx = i;
+    else break;
+  }
+  return idx < 0 ? 0 : idx;
+}

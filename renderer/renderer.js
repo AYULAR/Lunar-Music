@@ -1,6 +1,7 @@
 import {
   pageScrollKey, fmt, fmtSpeed, fmtSemis, barePlId,
-  hiResThumb, ytimgDowngrade, parseHexRgb, greeting
+  hiResThumb, ytimgDowngrade, parseHexRgb, greeting,
+  fmtOffsetSec, computeLyricsActiveIndex
 } from './modules/utils.js';
 import {
   KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor
@@ -2056,15 +2057,37 @@ function openSidePanelShell(type, title) {
   els.sidePanelStatus.textContent = '';
   syncPanelBtnStates();
 }
+function getLyricsOffset(videoId) {
+  if (!videoId || !currentSettings || !currentSettings.lyricsOffsets) return 0;
+  const n = Number(currentSettings.lyricsOffsets[videoId]);
+  return Number.isFinite(n) ? n : 0;
+}
+function setLyricsOffset(videoId, nextSec) {
+  if (!videoId) return 0;
+  const clamped = Math.max(-5, Math.min(5, Math.round((Number(nextSec) || 0) * 20) / 20));
+  const curMap = (currentSettings && currentSettings.lyricsOffsets && typeof currentSettings.lyricsOffsets === 'object')
+    ? { ...currentSettings.lyricsOffsets }
+    : {};
+  delete curMap[videoId];
+  if (Math.abs(clamped) >= 1e-4) {
+    curMap[videoId] = clamped;
+    const keys = Object.keys(curMap);
+    if (keys.length > 100) {
+      for (const k of keys.slice(0, keys.length - 100)) delete curMap[k];
+    }
+  }
+  mergeSettings({ lyricsOffsets: curMap });
+  saveSettingsPatch({ lyricsOffsets: curMap });
+  const readout = els.sidePanelBody.querySelector('.lyrics-offset-val');
+  if (readout) readout.textContent = fmtOffsetSec(clamped);
+  updateLyricsActive(true);
+  return clamped;
+}
 function updateLyricsActive(force, posSec) {
   if (panelType !== 'lyrics' || !panelLyricsSynced || !panelLyricsSynced.length) return;
   const cur = posSec != null ? posSec : currentTimeSec;
-  let idx = -1;
-  for (let i = 0; i < panelLyricsSynced.length; i++) {
-    if (panelLyricsSynced[i].t <= cur) idx = i;
-    else break;
-  }
-  if (idx < 0) idx = 0;
+  const idx = computeLyricsActiveIndex(panelLyricsSynced, cur, getLyricsOffset(currentVideoId));
+  if (idx < 0) return;
   if (idx === lastActiveLineIdx && !force) return;
   lastActiveLineIdx = idx;
   const lines = els.sidePanelBody.querySelectorAll('.lyric-line');
@@ -2075,7 +2098,17 @@ function updateLyricsActive(force, posSec) {
   }
   if (force || Date.now() - lyricsManualAt > 4000) {
     const el = lines[idx];
-    if (el) els.sidePanelBody.scrollTop = el.offsetTop - els.sidePanelBody.clientHeight / 2;
+    if (el) {
+      const targetTop = Math.max(0, el.offsetTop - els.sidePanelBody.clientHeight / 2);
+      if (typeof els.sidePanelBody.scrollTo === 'function') {
+        els.sidePanelBody.scrollTo({
+          top: targetTop,
+          behavior: (force || reduceMotionSetting) ? 'auto' : 'smooth'
+        });
+      } else {
+        els.sidePanelBody.scrollTop = targetTop;
+      }
+    }
   }
 }
 let panelQueue = { items: [], index: -1 };
@@ -2441,15 +2474,89 @@ async function openQueuePanel() {
   queueScrollToCurrentPending = true;
   renderQueuePanelContent();
 }
-function renderLyricsLines(lines) {
+function renderLyricsLines(lines, syncedEntries = null) {
   els.sidePanelBody.textContent = '';
-  for (const line of lines) {
-    const p = document.createElement('div');
-    p.className = 'lyric-line';
-    p.textContent = line;
-    els.sidePanelBody.appendChild(p);
+  const hasAny = (syncedEntries && syncedEntries.length) || lines.length;
+  if (!hasAny) {
+    els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
+    return;
   }
-  if (!lines.length) els.sidePanelStatus.textContent = '歌詞が見つかりませんでした';
+  const bar = document.createElement('div');
+  bar.className = 'lyrics-toolbar';
+  const badge = document.createElement('span');
+  badge.className = 'lyrics-badge';
+  if (syncedEntries && syncedEntries.length) {
+    badge.textContent = '同期歌詞';
+    const offsetControls = document.createElement('div');
+    offsetControls.className = 'lyrics-offset-controls';
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'lyrics-btn';
+    minusBtn.textContent = '−0.25s';
+    minusBtn.title = '歌詞を0.25秒早く表示';
+    minusBtn.addEventListener('click', () => setLyricsOffset(currentVideoId, getLyricsOffset(currentVideoId) - 0.25));
+    const offsetReadout = document.createElement('button');
+    offsetReadout.type = 'button';
+    offsetReadout.className = 'lyrics-btn lyrics-offset-val';
+    offsetReadout.textContent = fmtOffsetSec(getLyricsOffset(currentVideoId));
+    offsetReadout.title = 'クリックでタイミング調整をリセット';
+    offsetReadout.addEventListener('click', () => setLyricsOffset(currentVideoId, 0));
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'lyrics-btn';
+    plusBtn.textContent = '+0.25s';
+    plusBtn.title = '歌詞を0.25秒遅く表示';
+    plusBtn.addEventListener('click', () => setLyricsOffset(currentVideoId, getLyricsOffset(currentVideoId) + 0.25));
+    offsetControls.append(minusBtn, offsetReadout, plusBtn);
+
+    const syncBtn = document.createElement('button');
+    syncBtn.type = 'button';
+    syncBtn.className = 'lyrics-btn lyrics-sync-btn';
+    syncBtn.textContent = '現在位置へ';
+    syncBtn.title = '再生中の歌詞へスクロール';
+    syncBtn.addEventListener('click', () => {
+      lyricsManualAt = 0;
+      const el = els.sidePanelBody.querySelector('.lyric-line.active');
+      if (el && typeof els.sidePanelBody.scrollTo === 'function') {
+        const targetTop = Math.max(0, el.offsetTop - els.sidePanelBody.clientHeight / 2);
+        els.sidePanelBody.scrollTo({ top: targetTop, behavior: reduceMotionSetting ? 'auto' : 'smooth' });
+      } else {
+        updateLyricsActive(true);
+      }
+    });
+    bar.append(badge, offsetControls, syncBtn);
+    els.sidePanelBody.appendChild(bar);
+
+    for (const entry of syncedEntries) {
+      const p = document.createElement('div');
+      p.className = 'lyric-line seekable';
+      p.textContent = entry.text;
+      p.title = `${fmt(entry.t)} から再生`;
+      p.addEventListener('click', () => {
+        const rawTarget = entry.t + getLyricsOffset(currentVideoId);
+        const target = Math.max(0, duration ? Math.min(duration, rawTarget) : rawTarget);
+        currentTimeSec = target;
+        lastStateAt = Date.now();
+        lyricsManualAt = 0;
+        if (abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
+          clearABLoop('シークしたためA-Bリピートを解除しました');
+        }
+        window.lunar.seek(target);
+        updateLyricsActive(true, target);
+      });
+      els.sidePanelBody.appendChild(p);
+    }
+  } else {
+    badge.textContent = 'テキスト歌詞';
+    bar.appendChild(badge);
+    els.sidePanelBody.appendChild(bar);
+    for (const line of lines) {
+      const p = document.createElement('div');
+      p.className = 'lyric-line';
+      p.textContent = line;
+      els.sidePanelBody.appendChild(p);
+    }
+  }
 }
 async function openLyricsPanel(forceOpen) {
   if (!forceOpen && panelType === 'lyrics') { closeSidePanel(); return; }
@@ -2462,8 +2569,8 @@ async function openLyricsPanel(forceOpen) {
     panelLyricsSynced = null;
     return;
   }
-  if (lastLyricsId === currentVideoId && panelLyricsLines.length) {
-    renderLyricsLines(panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines);
+  if (lastLyricsId === currentVideoId && (panelLyricsLines.length || (panelLyricsSynced && panelLyricsSynced.length))) {
+    renderLyricsLines(panelLyricsLines, panelLyricsSynced);
     updateLyricsActive(true);
     return;
   }
@@ -2480,8 +2587,7 @@ async function openLyricsPanel(forceOpen) {
   panelLyricsSynced = res.synced && res.synced.length ? res.synced : null;
   lastLyricsId = currentVideoId;
   lastActiveLineIdx = -1;
-  const displayLines = panelLyricsSynced ? panelLyricsSynced.map((x) => x.text) : panelLyricsLines;
-  renderLyricsLines(displayLines);
+  renderLyricsLines(panelLyricsLines, panelLyricsSynced);
   lyricsManualAt = 0;
   updateLyricsActive(true);
 }

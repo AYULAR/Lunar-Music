@@ -6,7 +6,7 @@ const SETTINGS_DEFAULTS = {
   fadeInSec: 0, outputDeviceId: '', skipSilence: false,
   toastEnabled: true, startView: 'home', playbackEngine: 'guest',
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
-  accentColor: '', lyricsAutoScroll: true, recordSearchHistory: true,
+  accentColor: '', lyricsAutoScroll: true, lyricsOffsets: {}, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, pitchPreserveFormant: false, mediaKeys: false, lyricsFontSize: 15,
   apiEnabled: false, apiPort: 26538, auddToken: '', theme: 'dark', resumePlayback: true, playbackState: null, reduceMotion: false,
   discordPresence: false, discordClientId: '', visualizer: true, vizIntensity: 0.8, vizBarWidth: 0.66, vizBarHeight: 0.26, vizBarCount: 64, vizSensitivity: 1.15, vizResponse: 65, vizContrast: 1.15, vizCeiling: 1.0, vizColorMode: 'accent', vizCustomColor: '#c05f8e', vizStyle: 'bars', vizPreset: 'standard', showUnofficialNote: true, showAmbientClock: true, showMoonPhase: false, sidebarPlaylistsCollapsed: false
