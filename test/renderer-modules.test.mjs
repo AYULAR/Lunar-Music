@@ -7,7 +7,7 @@ import {
   fmtOffsetSec, computeLyricsActiveIndex
 } from '../renderer/modules/utils.js';
 import {
-  KEY_ACTIONS, bindingFor, displayKey, keyDescriptor
+  KEY_ACTIONS, bindingFor, displayKey, keyDescriptor, isTextEntryTarget
 } from '../renderer/modules/keybindings.js';
 import { computeLunarPhase } from '../renderer/modules/ambient.js';
 import { vizResample, stepVizAutosens, createVisualizer } from '../renderer/modules/visualizer.js';
@@ -56,6 +56,18 @@ test('keybindings helpers handle defaults, overrides, and event descriptors', ()
   assert.equal(keyDescriptor({ key: ' ' }), 'Space');
   assert.equal(keyDescriptor({ key: 'K' }), 'k');
   assert.equal(keyDescriptor({ key: 'Shift' }), null);
+
+  assert.equal(isTextEntryTarget(null), false);
+  assert.equal(isTextEntryTarget({ tagName: 'INPUT', type: 'text' }), true);
+  assert.equal(isTextEntryTarget({ tagName: 'INPUT', type: 'search' }), true);
+  assert.equal(isTextEntryTarget({ tagName: 'TEXTAREA' }), true);
+  assert.equal(isTextEntryTarget({ tagName: 'SELECT' }), true);
+  assert.equal(isTextEntryTarget({ tagName: 'DIV', isContentEditable: true }), true);
+  assert.equal(isTextEntryTarget({ tagName: 'INPUT', type: 'range' }), false);
+  assert.equal(isTextEntryTarget({ tagName: 'INPUT', type: 'checkbox' }), false);
+  assert.equal(isTextEntryTarget({ tagName: 'BUTTON' }), false);
+  assert.equal(isTextEntryTarget({ tagName: 'A' }), false);
+  assert.equal(isTextEntryTarget({ tagName: 'DIV' }), false);
 });
 
 test('computeLunarPhase returns valid phase name and illumination fraction', () => {
@@ -123,8 +135,7 @@ test('createVisualizer decays smoothly on pause, avoids ceiling spike on resume,
     fill() {},
     stroke() {},
     roundRect(x, y, w, h) {
-      // Bar rects extend down to canvas.height (800), peak caps are small 2-3px pills.
-      if (h > 6 && y < 800) {
+      if (y < 800) {
         const visibleH = 800 - y;
         const maxH = 800 * 0.26;
         const ratio = visibleH / maxH;

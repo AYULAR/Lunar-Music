@@ -35,3 +35,22 @@ export function keyDescriptor(e) {
   if (['Control', 'Shift', 'Alt', 'Meta', 'CapsLock', 'Tab'].includes(e.key)) return null;
   return e.key;
 }
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image'
+]);
+
+export function isTextEntryTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable === true) return true;
+  const tag = String(el.tagName || '').toLowerCase();
+  if (tag === 'textarea' || tag === 'select') return true;
+  if (tag === 'input') {
+    const type = String(el.type || 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  if (typeof el.closest === 'function' && el.closest('[contenteditable="true"], [contenteditable=""]')) {
+    return true;
+  }
+  return false;
+}

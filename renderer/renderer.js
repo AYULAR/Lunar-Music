@@ -4,7 +4,7 @@ import {
   fmtOffsetSec, computeLyricsActiveIndex
 } from './modules/utils.js';
 import {
-  KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor
+  KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor, isTextEntryTarget
 } from './modules/keybindings.js';
 import {
   makeStars, startAmbientClock, updateLunarPhase
@@ -1274,7 +1274,7 @@ function makeRow(item, index, opts = {}) {
     openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
   });
   btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openItem(item); }
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
   });
   return btn;
 }
@@ -1313,7 +1313,7 @@ function makeCard(item, index) {
     openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
   });
   btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openItem(item); }
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
   });
   return btn;
 }
@@ -1793,7 +1793,7 @@ function renderTopCard(item) {
 
   card.addEventListener('click', () => openItem(item));
   card.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); }
+    if (e.key === 'Enter') { e.preventDefault(); openItem(item); }
   });
   return card;
 }
@@ -2912,7 +2912,14 @@ window.addEventListener('mousedown', (e) => {
   if (e.button === 3) { e.preventDefault(); backView(); }
   else if (e.button === 4) { e.preventDefault(); forwardView(); }
 }, true);
+window.addEventListener('pointerup', (e) => {
+  const el = e.target && e.target.closest ? e.target.closest('button, [role="button"], input[type="range"]') : null;
+  if (el && typeof el.blur === 'function') {
+    setTimeout(() => { if (document.activeElement === el) el.blur(); }, 0);
+  }
+}, true);
 window.addEventListener('keydown', (e) => {
+  if (capturingKeyAction) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     els.searchInput.focus();
@@ -2930,7 +2937,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (els.modalOverlay && !els.modalOverlay.hidden) return;
   const t = e.target;
-  if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
+  if (isTextEntryTarget(t)) return;
+  if (t && (t.tagName || '').toLowerCase() === 'input' && (t.type || '').toLowerCase() === 'range'
+      && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    return;
+  }
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backView(); return; }
   if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); forwardView(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2938,10 +2949,10 @@ window.addEventListener('keydown', (e) => {
   if (!desc) return;
   const action = KEY_ACTIONS.find((a) => bindingFor(a.id).includes(desc));
   if (!action) return;
+  e.preventDefault();
+  e.stopPropagation();
   switch (action.id) {
     case 'toggle':
-      if (desc === 'Space' && t && t.closest && t.closest('button, [role="button"], a')) return;
-      if (desc === 'Space') e.preventDefault();
       optimisticToggle();
       break;
     case 'seekBack': {
@@ -2970,10 +2981,10 @@ window.addEventListener('keydown', (e) => {
     case 'theater': toggleTheater(); break;
     case 'abLoop': onABLoopClicked(); break;
     case 'share': copyCurrentLink(); break;
-    case 'search': e.preventDefault(); els.searchInput.focus(); els.searchInput.select(); break;
+    case 'search': els.searchInput.focus(); els.searchInput.select(); break;
     case 'shortcuts': openShortcutsModal(); break;
   }
-});
+}, true);
 els.artist.addEventListener('click', async () => {
   if (currentArtistId) {
     openItem({ kind: 'artist', id: currentArtistId });

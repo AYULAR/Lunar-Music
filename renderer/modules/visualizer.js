@@ -73,13 +73,11 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   const vizBandCurrent = new Float32Array(VIZ_BANDS);
   const vizSmooth = new Float32Array(VIZ_BANDS);
   const vizSpatial = new Float32Array(VIZ_BANDS);
-  // cava core state (cavacore.c): gravity fall, integral memory, peak + peak caps.
+  // cava core state (cavacore.c): gravity fall, integral memory, peak.
   const vizMem = new Float32Array(VIZ_BANDS);
   const vizPeak = new Float32Array(VIZ_BANDS);
   const vizFall = new Float32Array(VIZ_BANDS);
   const vizPrevOut = new Float32Array(VIZ_BANDS);
-  const vizPeakCap = new Float32Array(VIZ_BANDS);
-  const vizPeakHold = new Float32Array(VIZ_BANDS);
   let vizAutosens = 1;
   let vizSensInit = true;
   const vizParticles = [];
@@ -105,8 +103,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     vizPeak.fill(0);
     vizFall.fill(0);
     vizPrevOut.fill(0);
-    vizPeakCap.fill(0);
-    vizPeakHold.fill(0);
+    vizSpatial.fill(0);
     vizSamples.length = 0;
     vizTarget = { bass: 0, level: 0 };
     vizCurrent = { bass: 0, level: 0 };
@@ -176,12 +173,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       const tint = isGaming
         ? hslToRgb(baseHue + frac * 110, 1, 0.56)
         : hslToRgb(baseHue + frac * 110, Math.min(1, Math.max(baseSat * 1.2, 0.52)), isLight ? 0.50 : 0.58);
-      const cap = isGaming
-        ? hslToRgb(baseHue + frac * 110, 1, 0.72)
-        : hslToRgb(baseHue + frac * 110, Math.min(1, Math.max(baseSat, 0.55)), isLight ? 0.48 : 0.78);
       barColors[i] = {
-        topCss: `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, ${isGaming ? '.42' : '.34'})`,
-        capCss: `rgba(${cap[0]}, ${cap[1]}, ${cap[2]}, ${isLight ? '.78' : '.86'})`
+        topCss: `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, ${isGaming ? '.42' : '.34'})`
       };
     }
 
@@ -243,16 +236,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       if (out > clipLevel) overshoot = true;
       const clipped = Math.min(vizCeiling, out);
       vizBandCurrent[i] = clipped;
-      if (clipped >= vizPeakCap[i]) {
-        vizPeakCap[i] = clipped;
-        vizPeakHold[i] = 0.24;
-      } else if (vizPeakHold[i] > 0) {
-        vizPeakHold[i] = Math.max(0, vizPeakHold[i] - dtSec);
-      } else {
-        vizPeakCap[i] = Math.max(clipped, vizPeakCap[i] - (0.35 + (vizPeakCap[i] - clipped) * 1.4) * dtSec);
-      }
       if (clipped > maxSettled) maxSettled = clipped;
-      if (vizPeakCap[i] > maxSettled) maxSettled = vizPeakCap[i];
       levelSum += clipped;
       if (i < 4) bassSum += clipped;
     }
@@ -356,7 +340,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       ctx.lineJoin = 'round';
       ctx.stroke();
     } else {
-      const capH = Math.max(2, 2.5 * dpr);
       const radius = Math.min(bw / 2, 6 * dpr);
       for (let i = 0; i < bars; i++) {
         const breathe = showBreathe ? (0.016 + 0.011 * Math.sin(now * 0.0011 + i * 0.42)) : 0;
@@ -365,7 +348,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         const hiI = Math.min(VIZ_BANDS - 1, loI + 1);
         const frac = pos - loI;
         const bandV = vizSpatial[loI] + (vizSpatial[hiI] - vizSpatial[loI]) * frac;
-        const capV = vizPeakCap[loI] + (vizPeakCap[hiI] - vizPeakCap[loI]) * frac;
         const v = Math.min(vizCeiling, Math.max(0, bandV) + breathe * idle);
         const h = isDecaying ? (v * maxH) : Math.max(2, v * maxH);
         const x = left + i * slot + (slot - bw) / 2;
@@ -382,15 +364,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
             ctx.fillStyle = col.topCss;
             ctx.fill();
           }
-        }
-        const col = cachedBarColors[i];
-        if (col && capV > 0.015) {
-          const capY = Math.min(vizCanvasH - capH, vizCanvasH - capV * maxH - capH - 2 * dpr);
-          ctx.fillStyle = col.capCss;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(x, capY, bw, capH, capH / 2);
-          else ctx.rect(x, capY, bw, capH);
-          ctx.fill();
         }
       }
     }
