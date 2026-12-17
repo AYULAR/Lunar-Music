@@ -1773,7 +1773,12 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && patch.mediaKeys !== undefined) applyMediaKeys();
   if (patch && (patch.apiEnabled !== undefined || patch.apiPort !== undefined)) syncApiServer();
   if (patch && patch.resumePlayback === false) saveSettings({ playbackState: null });
-  if (patch && (patch.discordPresence !== undefined || patch.discordClientId !== undefined)) discordDisconnect();
+  if (patch && (patch.discordPresence !== undefined || patch.discordClientId !== undefined)) {
+    discordDisconnect();
+    maybeUpdateDiscord();
+  } else if (patch && (patch.discordStatusDisplay !== undefined || patch.discordHideWhenPaused !== undefined || patch.discordShowButtons !== undefined)) {
+    maybeUpdateDiscord();
+  }
   if (patch && (patch.visualizer !== undefined || patch.lowPowerMode !== undefined || patch.reduceMotion !== undefined || patch.playbackEngine !== undefined)) {
     if (patch.visualizer === true && guestReady()) await runInGuest(guest, guestInstallVisualizer);
     syncGuestVisualizerActive();

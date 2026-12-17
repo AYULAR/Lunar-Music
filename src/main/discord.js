@@ -14,17 +14,35 @@ function discordStr(s, fallback) {
   return txt.length === 1 ? `${txt} ` : txt;
 }
 
-function buildDiscordActivity(state, nowMs = Date.now()) {
+function statusDisplayType(mode) {
+  if (mode === 'artist') return 1;
+  if (mode === 'track') return 2;
+  return 0;
+}
+
+function buildDiscordActivity(state, nowMs = Date.now(), opts = {}) {
   const s = state;
   if (!s || !s.videoId || !s.title) return null;
+  if (opts.hideWhenPaused === true && s.paused) return null;
+  const watchUrl = `https://music.youtube.com/watch?v=${encodeURIComponent(s.videoId)}`;
   const activity = {
+    type: 2,
+    status_display_type: statusDisplayType(opts.statusDisplay),
     details: discordStr(s.title, 'Lunar Music'),
+    details_url: watchUrl,
     state: s.artist ? discordStr(s.artist) : undefined,
-    instance: false,
-    buttons: [{ label: 'Lunar Music', url: 'https://github.com/AYULAR/Lunar-Music' }]
+    instance: false
   };
+  if (opts.showButtons !== false) {
+    activity.buttons = [
+      { label: 'Listen on YouTube Music', url: watchUrl },
+      { label: 'Lunar Music', url: 'https://github.com/AYULAR/Lunar-Music' }
+    ];
+  }
   if (s.artwork) {
-    activity.assets = { large_image: s.artwork, large_text: discordStr(s.album || s.title, 'Lunar Music') };
+    const baseLabel = s.album || s.title || 'Lunar Music';
+    const largeText = s.paused ? discordStr(`${baseLabel} (Paused)`, 'Paused') : discordStr(baseLabel, 'Lunar Music');
+    activity.assets = { large_image: s.artwork, large_text: largeText, large_url: watchUrl };
   }
   if (!s.paused && s.duration > 0) {
     activity.timestamps = {
@@ -33,6 +51,14 @@ function buildDiscordActivity(state, nowMs = Date.now()) {
     };
   }
   return activity;
+}
+
+function shouldPushDiscordActivity(prevKey, nextKey, prevStartSec, nextStartSec) {
+  if (prevKey !== nextKey) return true;
+  if (Number.isFinite(prevStartSec) && Number.isFinite(nextStartSec) && Math.abs(nextStartSec - prevStartSec) >= 3) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -45,6 +71,7 @@ function createDiscordClient({ loadSettings, getLastState }) {
   let discordConnecting = false;
   let discordRetryAt = 0;
   let discordActivityKey = '';
+  let discordLastStartSec = null;
   let discordBuffer = Buffer.alloc(0);
 
   function isEnabled() {
@@ -66,10 +93,18 @@ function createDiscordClient({ loadSettings, getLastState }) {
   function pushActivity(force) {
     if (!discordReady || !discordSocket) return;
     const s = getLastState();
-    const activity = buildDiscordActivity(s);
-    const identity = activity ? `${s.videoId}|${!!s.paused}` : '';
-    if (!force && identity === discordActivityKey) return;
+    const st = loadSettings();
+    const opts = {
+      statusDisplay: st.discordStatusDisplay,
+      hideWhenPaused: st.discordHideWhenPaused === true,
+      showButtons: st.discordShowButtons !== false
+    };
+    const activity = buildDiscordActivity(s, Date.now(), opts);
+    const identity = activity ? `${s.videoId}|${!!s.paused}|${opts.statusDisplay || 'app'}|${opts.showButtons ? 1 : 0}` : '';
+    const nextStartSec = activity && activity.timestamps ? activity.timestamps.start : null;
+    if (!force && !shouldPushDiscordActivity(discordActivityKey, identity, discordLastStartSec, nextStartSec)) return;
     discordActivityKey = identity;
+    discordLastStartSec = nextStartSec;
     sendFrame(1, { cmd: 'SET_ACTIVITY', args: { pid: process.pid, activity }, nonce: String(Date.now()) });
   }
 
@@ -124,6 +159,7 @@ function createDiscordClient({ loadSettings, getLastState }) {
             discordSocket = null;
             discordReady = false;
             discordActivityKey = '';
+            discordLastStartSec = null;
             discordRetryAt = Date.now() + 5000;
           }
         });
@@ -140,6 +176,7 @@ function createDiscordClient({ loadSettings, getLastState }) {
     discordSocket = null;
     discordReady = false;
     discordActivityKey = '';
+    discordLastStartSec = null;
     discordBuffer = Buffer.alloc(0);
   }
 
@@ -158,4 +195,4 @@ function createDiscordClient({ loadSettings, getLastState }) {
   return { connect, disconnect, maybeUpdate };
 }
 
-module.exports = { discordFrame, discordStr, buildDiscordActivity, createDiscordClient };
+module.exports = { discordFrame, discordStr, statusDisplayType, buildDiscordActivity, shouldPushDiscordActivity, createDiscordClient };

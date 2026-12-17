@@ -347,6 +347,20 @@ export function renderSettingsPage(deps) {
   discordInp.value = st.discordClientId || '';
   discordInp.addEventListener('change', () => { st.discordClientId = discordInp.value.trim(); saveSettingsPatch({ discordClientId: st.discordClientId }); });
   discordRow.appendChild(discordInp);
+  const discordDispRow = row(privacy, 'Discordの表示テキスト');
+  const discordDispSel = document.createElement('select');
+  discordDispSel.className = 'settings-select';
+  for (const [val, label] of [['app', 'アプリ名 (Lunar Music)'], ['artist', 'アーティスト名'], ['track', '曲名']]) {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = label;
+    discordDispSel.appendChild(o);
+  }
+  discordDispSel.value = ['artist', 'track'].includes(st.discordStatusDisplay) ? st.discordStatusDisplay : 'app';
+  discordDispSel.addEventListener('change', () => { st.discordStatusDisplay = discordDispSel.value; saveSettingsPatch({ discordStatusDisplay: discordDispSel.value }); });
+  discordDispRow.appendChild(discordDispSel);
+  toggle(privacy, '一時停止中はDiscord表示を隠す', st.discordHideWhenPaused === true, (v) => { st.discordHideWhenPaused = v; saveSettingsPatch({ discordHideWhenPaused: v }); });
+  toggle(privacy, 'Discordに「YouTube Musicで聴く」ボタンを表示', st.discordShowButtons !== false, (v) => { st.discordShowButtons = v; saveSettingsPatch({ discordShowButtons: v }); });
   toggle(privacy, '検索履歴を保存', st.recordSearchHistory !== false, (v) => {
     st.recordSearchHistory = v;
     saveSettingsPatch({ recordSearchHistory: v });

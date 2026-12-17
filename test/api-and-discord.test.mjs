@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { apiVolumeTo01, apiCorsHeaders } = require('../src/main/api-server.js');
-const { discordFrame, discordStr, buildDiscordActivity } = require('../src/main/discord.js');
+const { discordFrame, discordStr, statusDisplayType, buildDiscordActivity, shouldPushDiscordActivity } = require('../src/main/discord.js');
 
 test('apiVolumeTo01 treats 1..100 as percentages and (0,1) as fractions', () => {
   assert.equal(apiVolumeTo01(0), 0);
@@ -42,16 +42,53 @@ test('discordStr pads 1-char values and truncates at 128 chars', () => {
   assert.equal(discordStr('x'.repeat(200)).length, 128);
 });
 
-test('buildDiscordActivity computes Unix second timestamps only when playing', () => {
-  const playing = buildDiscordActivity(
-    { videoId: 'abc12345678', title: 'Song', artist: 'A', paused: false, currentTime: 10, duration: 100 },
-    1_700_000_000_000
-  );
+test('statusDisplayType maps app/artist/track modes', () => {
+  assert.equal(statusDisplayType('app'), 0);
+  assert.equal(statusDisplayType('artist'), 1);
+  assert.equal(statusDisplayType('track'), 2);
+  assert.equal(statusDisplayType(undefined), 0);
+});
+
+test('buildDiscordActivity uses Listening type, track links, pause handling, and options', () => {
+  const track = {
+    videoId: 'abc12345678',
+    title: 'Song',
+    artist: 'Artist',
+    album: 'Album',
+    artwork: 'https://example.com/art.jpg',
+    paused: false,
+    currentTime: 10,
+    duration: 100
+  };
+  const playing = buildDiscordActivity(track, 1_700_000_000_000, { statusDisplay: 'track', showButtons: true });
+  assert.equal(playing.type, 2);
+  assert.equal(playing.status_display_type, 2);
+  assert.equal(playing.details_url, 'https://music.youtube.com/watch?v=abc12345678');
+  assert.deepEqual(playing.buttons, [
+    { label: 'Listen on YouTube Music', url: 'https://music.youtube.com/watch?v=abc12345678' },
+    { label: 'Lunar Music', url: 'https://github.com/AYULAR/Lunar-Music' }
+  ]);
+  assert.equal(playing.assets.large_text, 'Album');
+  assert.equal(playing.assets.large_url, 'https://music.youtube.com/watch?v=abc12345678');
   assert.deepEqual(playing.timestamps, { start: 1699999990, end: 1700000090 });
 
-  const paused = buildDiscordActivity(
-    { videoId: 'abc12345678', title: 'Song', artist: 'A', paused: true, currentTime: 10, duration: 100 },
-    1_700_000_000_000
-  );
-  assert.equal(paused.timestamps, undefined);
+  const noButtons = buildDiscordActivity(track, 1_700_000_000_000, { statusDisplay: 'artist', showButtons: false });
+  assert.equal(noButtons.status_display_type, 1);
+  assert.equal(noButtons.buttons, undefined);
+
+  const pausedVisible = buildDiscordActivity({ ...track, paused: true }, 1_700_000_000_000, { hideWhenPaused: false });
+  assert.equal(pausedVisible.timestamps, undefined);
+  assert.equal(pausedVisible.assets.large_text, 'Album (Paused)');
+
+  const pausedHidden = buildDiscordActivity({ ...track, paused: true }, 1_700_000_000_000, { hideWhenPaused: true });
+  assert.equal(pausedHidden, null);
+});
+
+test('shouldPushDiscordActivity detects key changes and >= 3s seek drift while ignoring <= 2s jitter', () => {
+  assert.equal(shouldPushDiscordActivity('a|false', 'b|false', 100, 100), true);
+  assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 101), false);
+  assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 102), false);
+  assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 103), true);
+  assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 97), true);
+  assert.equal(shouldPushDiscordActivity('a|true', 'a|true', null, null), false);
 });
