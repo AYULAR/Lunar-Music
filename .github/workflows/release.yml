@@ -73,17 +73,13 @@ jobs:
         run: npm ci
 
       - name: Build (${{ matrix.target }})
-        run: npx electron-builder --${{ matrix.os == 'windows-latest' && 'win' || matrix.os == 'macos-latest' && 'mac' || 'linux' }} ${{ matrix.target }} --x64
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --${{ matrix.os == 'windows-latest' && 'win' || matrix.os == 'macos-latest' && 'mac' || 'linux' }} ${{ matrix.target }} --x64 --publish never
 
       # Also ship the portable exe alongside the NSIS installer (the
       # installer launches much faster; portable still needs no install).
       - name: Build Windows portable too
         if: matrix.os == 'windows-latest'
-        run: npx electron-builder --win portable --x64
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win portable --x64 --publish never
 
       - uses: actions/upload-artifact@v4
         with:
@@ -104,5 +100,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
+          draft: false
           generate_release_notes: true
           fail_on_unmatched_files: true

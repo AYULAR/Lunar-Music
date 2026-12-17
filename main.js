@@ -926,6 +926,16 @@ async function getInnertube() {
 /* Signed-in Innertube client (from the guest session cookie), if present. */
 let authYtPromise = null;
 let authKey = '';
+let lastCookieRefreshAt = 0;
+function refreshYtmSessionCookies() {
+  const now = Date.now();
+  if (now - lastCookieRefreshAt < 15 * 60 * 1000) return;
+  lastCookieRefreshAt = now;
+  electronNet.fetch('https://music.youtube.com/generate_204', {
+    session: session.fromPartition(PARTITION),
+    credentials: 'include'
+  }).catch(() => {});
+}
 async function getAuthedInnertube() {
   const cookies = await session.fromPartition(PARTITION).cookies.get({ url: 'https://music.youtube.com' });
   const sapisid = cookies.find((c) => c.name === 'SAPISID');
@@ -933,7 +943,9 @@ async function getAuthedInnertube() {
     if (authKey) { diskCache.delete('library'); diskCache.delete('home'); }
     authYtPromise = null; authKey = ''; return null;
   }
-  const key = sapisid.value.slice(0, 12);
+  const psidts1 = cookies.find((c) => c.name === '__Secure-1PSIDTS')?.value.slice(0, 12) || '';
+  const psidts3 = cookies.find((c) => c.name === '__Secure-3PSIDTS')?.value.slice(0, 12) || '';
+  const key = `${sapisid.value.slice(0, 12)}:${psidts1}:${psidts3}`;
   if (authYtPromise && authKey === key) return authYtPromise;
   if (authKey && authKey !== key) { diskCache.delete('library'); diskCache.delete('home'); }
   authKey = key;
@@ -1436,6 +1448,8 @@ let historyInfo = null;
 let historyInfoId = '';
 let historyPingAt = 0;
 let historyFinalSent = false;
+let historyFirstWatchSent = false;
+let historyLastTime = 0;
 let lastAudioApplyAt = 0;
 let lastVolumeApplyAt = 0;
 let historyRegisteringId = '';
@@ -1451,10 +1465,16 @@ function registerYtmHistory(state) {
   }
   historyFinalSent = false;
   if (state.videoId !== lastHistoryId && state.videoId !== historyRegisteringId) {
+    if (historyInfo && historyInfoId && historyInfoId !== state.videoId && !historyFinalSent) {
+      historyInfo.updateWatchTime(historyLastTime || 1).catch(() => {});
+    }
     const id = state.videoId;
     historyRegisteringId = id;
     historyInfo = null;
     historyInfoId = '';
+    historyFirstWatchSent = false;
+    historyLastTime = state.currentTime || 0;
+    refreshYtmSessionCookies();
     (async () => {
       const auth = await getAuthedInnertube().catch(() => null);
       if (!auth) return;
@@ -1463,6 +1483,7 @@ function registerYtmHistory(state) {
       if (loadSettings().recordYtmHistory === false) return;
       historyInfo = info;
       historyInfoId = id;
+      historyFirstWatchSent = false;
       historyPingAt = Date.now();
       await info.addToWatchHistory();
       lastHistoryId = id;
@@ -1473,7 +1494,10 @@ function registerYtmHistory(state) {
       .finally(() => { if (historyRegisteringId === id) historyRegisteringId = ''; });
     return;
   }
-  if (historyInfo && historyInfoId === state.videoId && Date.now() - historyPingAt > 25000) {
+  historyLastTime = state.currentTime || 0;
+  const elapsed = Date.now() - historyPingAt;
+  if (historyInfo && historyInfoId === state.videoId && ((!historyFirstWatchSent && elapsed > 5000) || elapsed > 25000)) {
+    historyFirstWatchSent = true;
     historyPingAt = Date.now();
     historyInfo.updateWatchTime(state.currentTime || 0).catch((err) => console.log('[lunar] history watchtime failed:', err.message));
     apiCache.delete('history-account');
