@@ -1564,18 +1564,29 @@ function renderStatsPage(stats) {
     },
     onClearStats: () => {
       openModal('統計をリセット');
+      const seq = modal.getSeq();
       modalStatus(els.modalBody, '端末内に保存されている再生統計をすべて削除しますか？');
       const actions = actionRow(els.modalBody);
       modalButton(actions, 'キャンセル', '', () => closeModal());
-      const confirmBtn = modalButton(actions, '削除する', 'danger', async () => {
-        confirmBtn.disabled = true;
-        await window.lunar.clearStats().catch(() => null);
-        closeModal();
-        showToast({ title: '再生統計をリセットしました', artist: '新しい再生から再び記録されます', artwork: '' });
-        const res = await window.lunar.getStats(currentStatsRange).catch(() => null);
-        if (currentView === 'page' && currentNav && currentNav.kind === 'stats') {
-          renderStatsPage(res && res.stats);
-        }
+      modalButton(actions, '削除する', 'danger', () => {
+        if (seq !== modal.getSeq()) return;
+        els.modalBody.textContent = '';
+        const warn = modalStatus(els.modalBody, '本当に削除しますか？この操作は取り消せません。');
+        warn.className = 'modal-status error';
+        const actions2 = actionRow(els.modalBody);
+        modalButton(actions2, 'キャンセル', '', () => closeModal());
+        const confirmBtn = modalButton(actions2, '完全に削除する', 'danger', async () => {
+          if (seq !== modal.getSeq()) return;
+          confirmBtn.disabled = true;
+          await window.lunar.clearStats().catch(() => null);
+          if (seq !== modal.getSeq()) return;
+          closeModal();
+          showToast({ title: '再生統計をリセットしました', artist: '新しい再生から再び記録されます', artwork: '' });
+          const res = await window.lunar.getStats(currentStatsRange).catch(() => null);
+          if (currentView === 'page' && currentNav && currentNav.kind === 'stats') {
+            renderStatsPage(res && res.stats);
+          }
+        });
       });
     },
     onPlayTrack: (track) => {
@@ -1722,6 +1733,7 @@ function renderPage(page) {
       if (secItems.length && overlap >= Math.max(3, secItems.length / 2)) sections.splice(firstSongsIdx, 1);
     }
     renderSections(els.pageSections, sections, { cards: true, twoCol: true, grid: true });
+    els.pageSections.prepend(els.homeExtras);
     setupHomeMore(page);
     restorePageScroll();
     return;
