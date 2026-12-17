@@ -103,16 +103,17 @@ function computeStatsSummary(data, range = '30d', nowMs = Date.now(), activeSess
       if (!ar) {
         ar = {
           name: artistName,
+          artistId: meta.artistId || '',
           plays: 0,
           sec: 0,
-          thumbnail: meta.thumbnail || '',
+          thumbnail: '',
           trackIds: new Set()
         };
         artistAgg.set(artistName, ar);
       }
       ar.plays++;
       ar.sec += sec;
-      if (!ar.thumbnail && meta.thumbnail) ar.thumbnail = meta.thumbnail;
+      if (!ar.artistId && meta.artistId) ar.artistId = meta.artistId;
       ar.trackIds.add(ev.id);
     }
   }
@@ -124,6 +125,7 @@ function computeStatsSummary(data, range = '30d', nowMs = Date.now(), activeSess
   const topArtists = [...artistAgg.values()]
     .map((a) => ({
       name: a.name,
+      artistId: a.artistId || '',
       plays: a.plays,
       sec: a.sec,
       thumbnail: a.thumbnail,
@@ -228,6 +230,7 @@ function createStatsStore(getUserDataDir) {
       id: cur.id,
       title: cur.title || prev.title || cur.id,
       artist: cur.artist || prev.artist || '',
+      artistId: cur.artistId || prev.artistId || '',
       album: cur.album || prev.album || '',
       thumbnail: cur.thumbnail || prev.thumbnail || ''
     };
@@ -279,6 +282,7 @@ function createStatsStore(getUserDataDir) {
         idleSince: null,
         title: state.title || '',
         artist: state.artist || '',
+        artistId: state.artistId || '',
         album: state.album || '',
         thumbnail: state.artwork || '',
         duration: state.duration || 0
@@ -297,6 +301,7 @@ function createStatsStore(getUserDataDir) {
     active.lastTickAt = nowMs;
     if (state.title) active.title = state.title;
     if (state.artist) active.artist = state.artist;
+    if (state.artistId) active.artistId = state.artistId;
     if (state.album) active.album = state.album;
     if (state.artwork) active.thumbnail = state.artwork;
     if (state.duration) active.duration = state.duration;

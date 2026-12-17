@@ -233,6 +233,7 @@ export function renderStatsPage(deps) {
     const row = el('button', 'stats-rank-row');
     row.type = 'button';
     const num = el('span', 'stats-rank-num' + (idx < 3 ? ' top' : ''), String(idx + 1));
+    const makeFallback = () => el('div', 'stats-rank-art round stats-rank-fallback', (ar.name || '?').slice(0, 1).toUpperCase());
     let thumb;
     if (ar.thumbnail) {
       thumb = document.createElement('img');
@@ -241,8 +242,11 @@ export function renderStatsPage(deps) {
       thumb.loading = 'lazy';
       thumb.decoding = 'async';
       thumb.src = hiResThumb ? hiResThumb(ar.thumbnail, 160) : ar.thumbnail;
+      thumb.addEventListener('error', () => {
+        if (thumb.parentNode) thumb.replaceWith(makeFallback());
+      }, { once: true });
     } else {
-      thumb = el('div', 'stats-rank-art round stats-rank-fallback', (ar.name || '?').slice(0, 1).toUpperCase());
+      thumb = makeFallback();
     }
     const info = el('div', 'stats-rank-info');
     info.append(

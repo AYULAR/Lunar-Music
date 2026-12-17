@@ -53,10 +53,10 @@ test('createStatsStore ignores short plays, ads, paused ticks, and sleep gaps, t
 
     // Switch to Track B -> commits vidA, records Track B for 11s, then flush()
     const t2 = t1 + 50000;
-    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', paused: false }, t2);
-    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', paused: false }, t2 + 4000);
-    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', paused: false }, t2 + 8000);
-    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', paused: false }, t2 + 11000);
+    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', artistId: 'UC_ARTIST_X', artwork: 'song-thumb-b', paused: false }, t2);
+    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', artistId: 'UC_ARTIST_X', artwork: 'song-thumb-b', paused: false }, t2 + 4000);
+    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', artistId: 'UC_ARTIST_X', artwork: 'song-thumb-b', paused: false }, t2 + 8000);
+    store.recordTick({ videoId: 'vidB', title: 'Track B', artist: 'Artist X', artistId: 'UC_ARTIST_X', artwork: 'song-thumb-b', paused: false }, t2 + 11000);
     store.flush();
 
     // Reload from disk in a fresh store instance
@@ -67,6 +67,8 @@ test('createStatsStore ignores short plays, ads, paused ticks, and sleep gaps, t
     assert.equal(saved.uniqueTracks, 2);
     assert.equal(saved.uniqueArtists, 1);
     assert.equal(saved.topArtists[0].name, 'Artist X');
+    assert.equal(saved.topArtists[0].artistId, 'UC_ARTIST_X');
+    assert.equal(saved.topArtists[0].thumbnail, '');
     assert.equal(saved.topArtists[0].trackCount, 2);
 
     // Clear removes all data and persists
@@ -100,7 +102,7 @@ test('computeStatsSummary filters ranges, computes buckets/peakHour/streakDays, 
 
   const data = {
     tracks: {
-      t1: { id: 't1', title: 'Moonlight', artist: 'Luna', thumbnail: 'img1' },
+      t1: { id: 't1', title: 'Moonlight', artist: 'Luna', artistId: 'UC_LUNA', thumbnail: 'img1' },
       t2: { id: 't2', title: 'Starlight', artist: 'Nova', thumbnail: 'img2' },
       t3: { id: 't3', title: 'Eclipse', artist: 'Luna', thumbnail: 'img3' }
     },
@@ -121,6 +123,8 @@ test('computeStatsSummary filters ranges, computes buckets/peakHour/streakDays, 
   assert.equal(week.topTracks[0].id, 't1');
   assert.equal(week.topTracks[0].plays, 2);
   assert.equal(week.topArtists[0].name, 'Luna');
+  assert.equal(week.topArtists[0].artistId, 'UC_LUNA');
+  assert.equal(week.topArtists[0].thumbnail, '');
   assert.equal(week.topArtists[0].plays, 3);
   assert.equal(week.topArtists[0].trackCount, 2);
   assert.equal(week.streakDays, 3);

@@ -2059,7 +2059,76 @@ ipcMain.handle('playlist:remove-from-library', async (_e, playlistId) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('stats:get', (_e, range) => ({ ok: true, stats: statsStore.getSummary(range || '30d') }));
+async function resolveArtistAvatar({ name, artistId }) {
+  const cleanName = String(name || '').trim();
+  const cleanId = String(artistId || '').trim();
+  if (!cleanName && !cleanId) return null;
+  const normName = cleanName.toLowerCase();
+  const suffix = cleanId
+    ? `id_${cleanId.replace(/[^A-Za-z0-9_-]/g, '')}`
+    : `name_${Buffer.from(normName, 'utf8').toString('base64url').slice(0, 48)}`;
+  const diskKey = `artist_avatar_${suffix}`;
+  const memKey = `artist-avatar:${suffix}`;
+
+  const memHit = apiCache.get(memKey);
+  if (memHit && memHit.exp > Date.now()) return memHit.val;
+
+  const diskHit = diskCache.get(diskKey, 14 * 24 * 3600 * 1000);
+  if (diskHit && diskHit.thumbnail) {
+    apiCache.set(memKey, { val: diskHit, exp: Date.now() + 30 * 60 * 1000 });
+    return diskHit;
+  }
+
+  let resolved = null;
+  try {
+    const yt = await getBestInnertube();
+    if (cleanName) {
+      const search = await yt.music.search(cleanName, { type: 'artist' });
+      const parsed = parseSearchAll(search);
+      const candidates = [parsed.top, ...((parsed.groups && parsed.groups.artists) || [])]
+        .filter((x) => x && x.kind === 'artist' && x.thumbnail);
+      const hit =
+        (cleanId && candidates.find((c) => c.id === cleanId)) ||
+        candidates.find((c) => String(c.title || '').trim().toLowerCase() === normName) ||
+        candidates[0] ||
+        null;
+      if (hit && hit.thumbnail) {
+        resolved = { thumbnail: hit.thumbnail, artistId: hit.id || cleanId };
+      }
+    }
+    if (!resolved && cleanId) {
+      const artist = await yt.music.getArtist(cleanId);
+      const info = headerInfo(artist && artist.header);
+      if (info && info.thumbnail) {
+        resolved = { thumbnail: info.thumbnail, artistId: cleanId };
+      }
+    }
+  } catch { /* fall back to monogram */ }
+
+  if (resolved && resolved.thumbnail) {
+    diskCache.set(diskKey, resolved);
+    apiCache.set(memKey, { val: resolved, exp: Date.now() + 30 * 60 * 1000 });
+    return resolved;
+  }
+  const miss = { thumbnail: '', artistId: cleanId };
+  apiCache.set(memKey, { val: miss, exp: Date.now() + 10 * 60 * 1000 });
+  return miss;
+}
+ipcMain.handle('stats:get', async (_e, range) => {
+  const stats = statsStore.getSummary(range || '30d');
+  if (Array.isArray(stats.topArtists) && stats.topArtists.length) {
+    await Promise.all(stats.topArtists.map(async (ar) => {
+      const av = await resolveArtistAvatar(ar).catch(() => null);
+      if (av && av.thumbnail) {
+        ar.thumbnail = av.thumbnail;
+        if (!ar.artistId && av.artistId) ar.artistId = av.artistId;
+      } else {
+        ar.thumbnail = '';
+      }
+    }));
+  }
+  return { ok: true, stats };
+});
 ipcMain.handle('stats:clear', () => { statsStore.clear(); return { ok: true }; });
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('set-settings', async (_e, patch) => {
