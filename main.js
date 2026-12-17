@@ -36,10 +36,12 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) {
+    if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
+    } else if (app.isReady()) {
+      createWindow();
     }
   });
 }
@@ -468,6 +470,10 @@ function createWindow() {
   win.on('restore', () => { winMinimized = false; syncGuestVisualizerActive(); });
   win.on('hide', () => { winVisible = false; syncGuestVisualizerActive(); });
   win.on('show', () => { winVisible = true; syncGuestVisualizerActive(); });
+  win.on('closed', () => {
+    win = null;
+    sabrEngine.destroy();
+  });
 
   let cachesWarmed = false;
   const sess = session.fromPartition(PARTITION);
