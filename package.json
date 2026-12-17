@@ -25,6 +25,8 @@
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
+    "bgutils-js": "^4.0.3",
+    "googlevideo": "^5.2.0",
     "signalsmith-stretch": "^1.3.2",
     "youtubei.js": "^18.3.0"
   }

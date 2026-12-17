@@ -97,5 +97,34 @@ contextBridge.exposeInMainWorld('lunar', {
     const fn = (_e, p) => cb(p);
     ipcRenderer.on('download-progress', fn);
     return () => ipcRenderer.removeListener('download-progress', fn);
-  }
+  },
+  onDirectCmd: (cb) => {
+    const fn = (_e, cmd) => cb(cmd);
+    ipcRenderer.on('direct:cmd', fn);
+    return () => ipcRenderer.removeListener('direct:cmd', fn);
+  },
+  onDirectStreamMeta: (cb) => {
+    const fn = (_e, meta) => cb(meta);
+    ipcRenderer.on('direct:stream-meta', fn);
+    return () => ipcRenderer.removeListener('direct:stream-meta', fn);
+  },
+  onDirectStreamChunk: (cb) => {
+    const fn = (_e, streamId, chunk) => cb(streamId, chunk);
+    ipcRenderer.on('direct:stream-chunk', fn);
+    return () => ipcRenderer.removeListener('direct:stream-chunk', fn);
+  },
+  onDirectStreamEnd: (cb) => {
+    const fn = (_e, streamId) => cb(streamId);
+    ipcRenderer.on('direct:stream-end', fn);
+    return () => ipcRenderer.removeListener('direct:stream-end', fn);
+  },
+  onDirectStreamError: (cb) => {
+    const fn = (_e, streamId, msg) => cb(streamId, msg);
+    ipcRenderer.on('direct:stream-error', fn);
+    return () => ipcRenderer.removeListener('direct:stream-error', fn);
+  },
+  reportDirectState: (state) => ipcRenderer.send('direct:state', state),
+  reportDirectEnded: (videoId) => ipcRenderer.send('direct:ended', videoId),
+  reportDirectError: (info) => ipcRenderer.send('direct:error', info),
+  directSeekStream: (sec) => ipcRenderer.invoke('direct:seek-stream', sec)
 });

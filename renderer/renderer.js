@@ -11,6 +11,7 @@ import {
 } from './modules/ambient.js';
 import { createModalController } from './modules/modal.js';
 import { createVisualizer } from './modules/visualizer.js';
+import { createDirectPlayer } from './modules/direct-player.js';
 import { renderSettingsPage as renderSettingsPageView } from './modules/settings-page.js';
 import { renderStatsPage as renderStatsPageView } from './modules/stats-page.js';
 
@@ -165,6 +166,20 @@ const viz = createVisualizer({
 });
 const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
+
+const directPlayer = createDirectPlayer({
+  onState: (s) => window.lunar.reportDirectState(s),
+  onEnded: (videoId) => window.lunar.reportDirectEnded(videoId),
+  onError: (videoId, message) => window.lunar.reportDirectError({ videoId, message }),
+  onVizLevels: (lv) => viz.setLevels(lv),
+  isVizWanted: () => document.body.classList.contains('visualizer-on') && !lowPowerSetting && !reduceMotionSetting,
+  onSeekStream: (sec) => window.lunar.directSeekStream(sec)
+});
+window.lunar.onDirectCmd((cmd) => directPlayer.handleCommand(cmd));
+window.lunar.onDirectStreamMeta((meta) => directPlayer.handleStreamMeta(meta));
+window.lunar.onDirectStreamChunk((streamId, chunk) => directPlayer.handleStreamChunk(streamId, chunk));
+window.lunar.onDirectStreamEnd((streamId) => directPlayer.handleStreamEnd(streamId));
+window.lunar.onDirectStreamError((streamId, msg) => directPlayer.handleStreamError(streamId, msg));
 
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;
