@@ -60,3 +60,12 @@ test('low-power CSS disables backdrop-filter and guestSetVisualizer cancels idle
   assert.ok(guestSrc.includes('function guestSetHeadlessUi('), 'guestSetHeadlessUi helper must exist');
   assert.ok(guestSrc.includes('clearInterval(window.__lunarSilenceTimer)'), 'skipSilence must clear timer when disabled');
 });
+
+test('fetchGuestQueueItems falls back to fetchUpNextItems for Direct/mpv queue seeding', () => {
+  const mainSrc = readRel('main.js');
+  const start = mainSrc.indexOf('async function fetchGuestQueueItems(');
+  const end = mainSrc.indexOf("ipcMain.handle('get-queue'", start);
+  assert.ok(start >= 0 && end > start, 'fetchGuestQueueItems block must exist');
+  const fn = mainSrc.slice(start, end);
+  assert.ok(fn.includes('fetchUpNextItems(videoId)'), 'fetchGuestQueueItems must fall back to fetchUpNextItems');
+});

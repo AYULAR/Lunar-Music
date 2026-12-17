@@ -676,7 +676,10 @@ ipcMain.handle('queue:enqueue', async (_e, item) => {
   return queue.stateNow();
 });
 ipcMain.handle('queue:play-next', async (_e, item) => {
-  if (item && item.id) await queue.playNext(item);
+  if (item && item.id) {
+    await queue.playNext(item);
+    if (useDirect()) sabrEngine.prefetch(item.id);
+  }
   return queue.stateNow();
 });
 ipcMain.handle('queue:remove-video', async (_e, videoId) => queue.removeVideo(videoId));
@@ -2216,25 +2219,45 @@ ipcMain.handle('list-audio-outputs', async () => {
     return [...fallback, ...((list || []).filter((d) => d.deviceId))];
   } catch { return fallback; }
 });
-async function fetchGuestQueueItems(videoId) {
-  if (loadSettings().playbackEngine !== 'guest' || !guestReady()) return null;
+async function fetchUpNextItems(videoId) {
+  const vid = String(videoId || '');
+  if (!vid) return null;
+  if (radioQueue.length && radioQueue.some((i) => i.id === vid)) {
+    return radioQueue.slice();
+  }
   try {
-    // Read the guest queue from item element data — never click the guest
-    // queue button: in this embedded context that click pauses playback
-    // for as long as the panel stays open (verified). Items can take a
-    // moment to render after a track change, so retry a few times.
-    let items = null;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const read = await runInGuest(guest, guestGetQueue);
-      if (read && read.length) {
-        items = read;
-        if (!videoId || read.some((i) => i.id === String(videoId))) break;
+    const page = await cached(`queue:${vid}`, 120000, async () => {
+      const yt = await getBestInnertube();
+      const panel = await yt.music.getUpNext(vid);
+      const items = parsePlaylistPanel(panel);
+      return { title: 'Up next', subtitle: '', thumbnail: '', kind: 'queue', sections: [{ title: '', items }] };
+    });
+    const items = page && page.sections && page.sections[0] && page.sections[0].items;
+    return items && items.length ? items.slice() : null;
+  } catch {
+    return null;
+  }
+}
+async function fetchGuestQueueItems(videoId) {
+  if (loadSettings().playbackEngine === 'guest' && guestReady()) {
+    try {
+      // Read the guest queue from item element data — never click the guest
+      // queue button: in this embedded context that click pauses playback
+      // for as long as the panel stays open (verified). Items can take a
+      // moment to render after a track change, so retry a few times.
+      let items = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const read = await runInGuest(guest, guestGetQueue);
+        if (read && read.length) {
+          items = read;
+          if (!videoId || read.some((i) => i.id === String(videoId))) break;
+        }
+        await new Promise((r) => setTimeout(r, 300));
       }
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    if (items && items.length) return items;
-  } catch { /* fall through to UpNext fetch below */ }
-  return null;
+      if (items && items.length) return items;
+    } catch { /* fall through to UpNext fetch below */ }
+  }
+  return fetchUpNextItems(videoId);
 }
 ipcMain.handle('get-queue', async (_e, videoId) => {
   const guestItems = await fetchGuestQueueItems(videoId);
