@@ -40,9 +40,16 @@ function buildDiscordActivity(state, nowMs = Date.now(), opts = {}) {
     ];
   }
   if (s.artwork) {
-    const baseLabel = s.album || s.title || 'Lunar Music';
-    const largeText = s.paused ? discordStr(`${baseLabel} (Paused)`, 'Paused') : discordStr(baseLabel, 'Lunar Music');
-    activity.assets = { large_image: s.artwork, large_text: largeText, large_url: watchUrl };
+    const album = String(s.album || '').trim();
+    const title = String(s.title || '').trim();
+    const hasDistinctAlbum = album.length > 0 && album !== title;
+    const assets = { large_image: s.artwork, large_url: watchUrl };
+    if (hasDistinctAlbum) {
+      assets.large_text = s.paused ? discordStr(`${album} (Paused)`, 'Paused') : discordStr(album);
+    } else if (s.paused) {
+      assets.large_text = 'Paused';
+    }
+    activity.assets = assets;
   }
   if (!s.paused && s.duration > 0) {
     activity.timestamps = {

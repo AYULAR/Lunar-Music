@@ -80,6 +80,13 @@ test('buildDiscordActivity uses Listening type, track links, pause handling, and
   assert.equal(pausedVisible.timestamps, undefined);
   assert.equal(pausedVisible.assets.large_text, 'Album (Paused)');
 
+  const noAlbum = buildDiscordActivity({ ...track, album: '' }, 1_700_000_000_000);
+  assert.equal(noAlbum.assets.large_text, undefined);
+  const sameAlbum = buildDiscordActivity({ ...track, album: 'Song' }, 1_700_000_000_000);
+  assert.equal(sameAlbum.assets.large_text, undefined);
+  const noAlbumPaused = buildDiscordActivity({ ...track, album: '', paused: true }, 1_700_000_000_000);
+  assert.equal(noAlbumPaused.assets.large_text, 'Paused');
+
   const pausedHidden = buildDiscordActivity({ ...track, paused: true }, 1_700_000_000_000, { hideWhenPaused: true });
   assert.equal(pausedHidden, null);
 });
