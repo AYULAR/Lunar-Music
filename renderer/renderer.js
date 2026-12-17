@@ -12,6 +12,7 @@ import {
 import { createModalController } from './modules/modal.js';
 import { createVisualizer } from './modules/visualizer.js';
 import { renderSettingsPage as renderSettingsPageView } from './modules/settings-page.js';
+import { renderStatsPage as renderStatsPageView } from './modules/stats-page.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -21,7 +22,7 @@ const els = {
   seek: $('seek'), curTime: $('curTime'), durTime: $('durTime'),
   volume: $('volume'), status: $('statusText'),
   shuffleBtn: $('shuffleBtn'), repeatBtn: $('repeatBtn'),
-  modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), settingsBtn: $('settingsBtn'),
+  modeBtn: $('modeBtn'), homeBtn: $('homeBtn'), libraryBtn: $('libraryBtn'), historyBtn: $('historyBtn'), statsBtn: $('statsBtn'), settingsBtn: $('settingsBtn'),
   playerDownloadBtn: $('playerDownloadBtn'), downloadStatus: $('downloadStatus'), playerAddBtn: $('playerAddBtn'), sleepBtn: $('sleepBtn'), sleepBtnLabel: $('sleepBtnLabel'),
   nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
@@ -489,6 +490,7 @@ async function restoreNav(entry) {
       home: () => window.lunar.getHome(),
       library: () => window.lunar.getLibrary(),
       history: () => window.lunar.getHistory(),
+      stats: () => fetchStatsPage(currentStatsRange),
       artist: () => window.lunar.openArtist(entry.id),
       album: () => window.lunar.openAlbum(entry.id),
       playlist: () => window.lunar.openPlaylist(entry.id),
@@ -500,7 +502,7 @@ async function restoreNav(entry) {
       }
     };
     const titles = {
-      home: greeting(), library: 'ライブラリ', history: '履歴', settings: '設定',
+      home: greeting(), library: 'ライブラリ', history: '履歴', stats: '統計', settings: '設定',
       artist: 'アーティスト', album: 'アルバム', playlist: 'プレイリスト', queue: 'Up next'
     };
     await openPage(titles[entry.kind] || entry.title || '', factories[entry.kind] || factories.home, { kind: entry.kind, id: entry.id, push: false });
@@ -1533,6 +1535,65 @@ function restorePageScroll() {
   const saved = savedPageScrolls.get(pageScrollKey(currentNav));
   if (saved) els.pageSections.scrollTop = saved;
 }
+let currentStatsRange = '30d';
+async function fetchStatsPage(range) {
+  const res = await window.lunar.getStats(range || currentStatsRange);
+  return {
+    ok: true,
+    page: {
+      title: '統計',
+      subtitle: '端末内のみで記録されるリスニング統計',
+      thumbnail: '',
+      kind: 'stats',
+      stats: res && res.stats,
+      sections: []
+    }
+  };
+}
+function renderStatsPage(stats) {
+  renderStatsPageView({
+    container: els.pageSections,
+    stats,
+    hiResThumb,
+    onRangeChange: async (range) => {
+      currentStatsRange = range;
+      const res = await window.lunar.getStats(range).catch(() => null);
+      if (currentView === 'page' && currentNav && currentNav.kind === 'stats') {
+        renderStatsPage(res && res.stats);
+      }
+    },
+    onClearStats: () => {
+      openModal('統計をリセット');
+      modalStatus(els.modalBody, '端末内に保存されている再生統計をすべて削除しますか？');
+      const actions = actionRow(els.modalBody);
+      modalButton(actions, 'キャンセル', '', () => closeModal());
+      const confirmBtn = modalButton(actions, '削除する', 'danger', async () => {
+        confirmBtn.disabled = true;
+        await window.lunar.clearStats().catch(() => null);
+        closeModal();
+        showToast({ title: '再生統計をリセットしました', artist: '新しい再生から再び記録されます', artwork: '' });
+        const res = await window.lunar.getStats(currentStatsRange).catch(() => null);
+        if (currentView === 'page' && currentNav && currentNav.kind === 'stats') {
+          renderStatsPage(res && res.stats);
+        }
+      });
+    },
+    onPlayTrack: (track) => {
+      if (!track || !track.id) return;
+      optimisticPlay(track);
+      window.lunar.playVideo(track.id, '', track);
+    },
+    onSearchArtist: (name) => {
+      if (!name) return;
+      els.searchInput.value = name;
+      pushCurrentNav();
+      currentNav = { type: 'search', query: name, filter: 'artists' };
+      setView('search');
+      els.searchTitle.textContent = `「${name}」の検索結果`;
+      doSearch(name, 'artists');
+    }
+  });
+}
 function renderSettingsPage() {
   renderSettingsPageView({
     container: els.pageSections,
@@ -1567,9 +1628,9 @@ function renderLibraryFilter(kind, restore) {
 }
 let pageShuffleTimer = null;
 function renderPage(page) {
-  setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'settings' ? 'settings' : '');
+  setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'stats' ? 'stats' : page.kind === 'settings' ? 'settings' : '');
   els.pageHero.classList.toggle('artist-hero', page.kind === 'artist');
-  els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'settings'].includes(page.kind));
+  els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'stats', 'settings'].includes(page.kind));
   els.pageTitle.textContent = page.kind === 'home' ? greeting() : (page.title || '');
   els.pageSubtitle.textContent = page.kind === 'home' ? 'あなたへのおすすめ' : (page.subtitle || '');
   currentPageDescription = page.description || '';
@@ -1612,6 +1673,10 @@ function renderPage(page) {
   if (page.kind === 'playlist') refreshMyPlaylists();
   if (page.kind === 'settings') {
     renderSettingsPage();
+    return;
+  }
+  if (page.kind === 'stats') {
+    renderStatsPage(page.stats);
     return;
   }
   els.homeExtras.hidden = page.kind !== 'home';
@@ -3240,6 +3305,7 @@ els.modeBtn.addEventListener('click', () => {
 els.homeBtn.addEventListener('click', () => openPage(greeting(), () => window.lunar.getHome(), { kind: 'home' }));
 els.libraryBtn.addEventListener('click', () => openPage('ライブラリ', () => window.lunar.getLibrary(), { kind: 'library' }));
 els.historyBtn.addEventListener('click', () => openPage('履歴', () => window.lunar.getHistory(), { kind: 'history' }));
+els.statsBtn.addEventListener('click', () => openPage('統計', () => fetchStatsPage(currentStatsRange), { kind: 'stats' }));
 els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
   const st = await window.lunar.getSettings().catch(() => null);
   mergeSettings(st);
@@ -3387,6 +3453,7 @@ const startView = new URLSearchParams(location.search).get('view');
 window.lunar.getSettings().then((st) => {
   applyAllSettings(st);
   if (startView === 'library') openPage('ライブラリ', () => window.lunar.getLibrary(), { kind: 'library', push: false });
+  else if (startView === 'stats') openPage('統計', () => fetchStatsPage(currentStatsRange), { kind: 'stats', push: false });
   else if (startView === 'settings') openPage('設定', async () => ({ ok: true, page: { title: '設定', subtitle: '', thumbnail: '', kind: 'settings', sections: [] } }), { kind: 'settings', push: false });
   else if (startView === 'queue') {
     openPage(greeting(), () => window.lunar.getHome(), { kind: 'home', push: false });

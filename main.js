@@ -99,8 +99,10 @@ const { apiRepeatModeOf, createApiServer } = require('./src/main/api-server');
 const { createTtlCache } = require('./src/main/cache');
 const { createDiskCache } = require('./src/main/disk-cache');
 const { parseLrc } = require('./src/main/lyrics');
+const { createStatsStore } = require('./src/main/stats');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
+const statsStore = createStatsStore(() => app.getPath('userData'));
 const headersCtrl = createSessionHeadersController({
   isHeadless: () => !videoMode && mode !== 'browse'
 });
@@ -359,6 +361,7 @@ function startPolling() {
         savePlaybackStateNow(false);
       }
       maybeUpdateDiscord();
+      statsStore.recordTick(lastState);
       checkSleepTimer();
       maybeSendNextUp();
     } catch { /* guest navigating; retry next tick */ }
@@ -1767,6 +1770,8 @@ ipcMain.handle('playlist:remove-from-library', async (_e, playlistId) => {
     return { ok: false, error: err.message };
   }
 });
+ipcMain.handle('stats:get', (_e, range) => ({ ok: true, stats: statsStore.getSummary(range || '30d') }));
+ipcMain.handle('stats:clear', () => { statsStore.clear(); return { ok: true }; });
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('set-settings', async (_e, patch) => {
   const next = saveSettings(patch || {});
@@ -2314,6 +2319,7 @@ app.on('will-quit', () => {
   if (mpvClient) { try { mpvClient.destroy(); } catch {} mpvClient = null; }
   if (process.platform !== 'win32') { try { fs.unlinkSync(mpvSocketPath()); } catch {} }
   savePlaybackStateNow(true);
+  statsStore.flush();
   discordDisconnect();
   stopApiServer();
 });

@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('lunar', {
   getLyrics: (id, title, artist, duration) => ipcRenderer.invoke('get-lyrics', id, title, artist, duration),
   getLibrary: () => ipcRenderer.invoke('get-library'),
   getHistory: () => ipcRenderer.invoke('get-history'),
+  getStats: (range) => ipcRenderer.invoke('stats:get', range),
+  clearStats: () => ipcRenderer.invoke('stats:clear'),
   deleteHistoryItem: (id) => ipcRenderer.invoke('history:delete-item', id),
   saveTrack: (id) => ipcRenderer.invoke('library:save-track', id),
   listMyPlaylists: () => ipcRenderer.invoke('playlists:mine'),
