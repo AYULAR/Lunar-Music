@@ -376,6 +376,19 @@ function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
+  if (duration > 0) {
+    const est = estimatedPositionSec();
+    const pct = (est / duration) * 100;
+    const t = fmt(est);
+    if (t !== lastCurTimeText) {
+      lastCurTimeText = t;
+      els.curTime.textContent = t;
+    }
+    if (!seeking) {
+      els.seek.value = String(Math.round(pct * 10));
+      updateSeekFill(pct);
+    }
+  }
   syncVizState();
   directPlayer.syncVizLoop();
   window.lunar.setVizActive(true).catch(() => {});
@@ -389,6 +402,9 @@ function closeExpanded() {
   expandedCloseTimer = setTimeout(() => {
     expandedCloseTimer = null;
     document.body.classList.remove('expanded', 'closing', 'theater');
+    if (duration > 0) {
+      setMiniSeekPct((estimatedPositionSec() / duration) * 100);
+    }
     syncTheaterBtn();
     syncVizState();
     directPlayer.syncVizLoop();
@@ -547,6 +563,28 @@ function goPlayer() {
 }
 
 /* ---------------- rows & pages ---------------- */
+let lastMiniSeekPct = -1;
+let lastCurTimeText = '';
+let lastHighlightedVid = '';
+function setMiniSeekPct(pct) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const rounded = Math.round(clamped * 10) / 10;
+  if (rounded === lastMiniSeekPct) return;
+  lastMiniSeekPct = rounded;
+  els.miniSeekFill.style.transform = `translateX(${(rounded - 100).toFixed(1)}%)`;
+}
+function syncCurrentHighlight(vid) {
+  const id = vid || '';
+  lastHighlightedVid = id;
+  document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => {
+    if (el.dataset.vid !== id) el.classList.remove('current');
+  });
+  if (id) {
+    document.querySelectorAll(`[data-vid="${CSS.escape(id)}"]`).forEach((el) => {
+      if (!el.classList.contains('current')) el.classList.add('current');
+    });
+  }
+}
 function optimisticPlay(item) {
   if (!item || !item.id) return;
   clearABLoop();
@@ -563,7 +601,8 @@ function optimisticPlay(item) {
   els.seek.value = 0;
   updateSeekFill(0);
   els.curTime.textContent = '0:00';
-  els.miniSeekFill.style.width = '0%';
+  lastCurTimeText = '0:00';
+  setMiniSeekPct(0);
   // Stop the progress interpolation from advancing along the OLD track
   // while the new one loads: reset the timebase until fresh state arrives.
   const durParts = String(item.duration || '').split(':').map(Number);
@@ -595,8 +634,7 @@ function optimisticPlay(item) {
   }
   document.body.classList.add('playing');
   els.status.textContent = '読み込み中';
-  document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => el.classList.remove('current'));
-  document.querySelectorAll(`[data-vid="${CSS.escape(item.id)}"]`).forEach((el) => el.classList.add('current'));
+  syncCurrentHighlight(item.id);
 }
 
 function openItem(item) {
@@ -2895,22 +2933,30 @@ window.lunar.onState((s) => {
 
   if (!staleForPending) {
     duration = s.duration || 0;
-    els.durTime.textContent = fmt(duration);
-    els.curTime.textContent = fmt(s.currentTime);
+    const durText = fmt(duration);
+    if (els.durTime.textContent !== durText) els.durTime.textContent = durText;
     const pct = duration > 0 ? (s.currentTime / duration) * 100 : 0;
-    if (!seeking) {
-      els.seek.value = String(Math.round(pct * 10));
-      updateSeekFill(pct);
+    const expanded = document.body.classList.contains('expanded');
+    if (expanded) {
+      const t = fmt(s.currentTime);
+      if (t !== lastCurTimeText) {
+        lastCurTimeText = t;
+        els.curTime.textContent = t;
+      }
+      if (!seeking) {
+        els.seek.value = String(Math.round(pct * 10));
+        updateSeekFill(pct);
+      }
+    } else {
+      setMiniSeekPct(pct);
     }
-    els.miniSeekFill.style.width = `${pct}%`;
-    document.querySelectorAll('.search-row.current, .card-item.current').forEach((el) => el.classList.remove('current'));
-    if (s.videoId) {
-      document.querySelectorAll(`[data-vid="${CSS.escape(s.videoId)}"]`).forEach((el) => el.classList.add('current'));
-    }
+    const vid = s.videoId || '';
+    if (vid !== lastHighlightedVid) syncCurrentHighlight(vid);
   }
   if (panelType === 'lyrics') updateLyricsActive(false);
-  if (document.activeElement !== els.volume) els.volume.value = String(Math.round((s.volume ?? 0.8) * 100));
-  if (document.activeElement !== els.barVolume) els.barVolume.value = String(Math.round((s.volume ?? 0.8) * 100));
+  const volStr = String(Math.round((s.volume ?? 0.8) * 100));
+  if (document.activeElement !== els.volume && els.volume.value !== volStr) els.volume.value = volStr;
+  if (document.activeElement !== els.barVolume && els.barVolume.value !== volStr) els.barVolume.value = volStr;
 });
 // Smooth progress between state polls (main polls every 500ms while playing):
 // interpolate from the last received position instead of stepping.
@@ -2922,13 +2968,20 @@ function estimatedPositionSec() {
 setInterval(() => {
   if (document.hidden || !isPlayingState || !duration || seeking) return;
   const est = estimatedPositionSec();
-  els.curTime.textContent = fmt(est);
   const pct = (est / duration) * 100;
-  els.seek.value = String(Math.round(pct * 10));
-  updateSeekFill(pct);
-  els.miniSeekFill.style.width = `${pct}%`;
+  if (document.body.classList.contains('expanded')) {
+    const t = fmt(est);
+    if (t !== lastCurTimeText) {
+      lastCurTimeText = t;
+      els.curTime.textContent = t;
+    }
+    els.seek.value = String(Math.round(pct * 10));
+    updateSeekFill(pct);
+  } else {
+    setMiniSeekPct(pct);
+  }
   if (panelType === 'lyrics') updateLyricsActive(false, est);
-}, 200);
+}, 250);
 function applyAllSettings(st) {
   if (!st) return;
   mergeSettings(st);
