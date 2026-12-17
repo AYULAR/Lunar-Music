@@ -225,30 +225,45 @@ function setMode(next) {
   mode = next === 'browse' ? 'browse' : 'player';
   if (mode === 'browse' && guest && !guest.webContents.isDestroyed()) {
     const u = guest.webContents.getURL();
-    if (!u || u === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+    if (!u || u === 'about:blank') {
+      applyAdblock(guest.webContents.session)
+        .catch(() => {})
+        .finally(() => {
+          if (guest && !guest.webContents.isDestroyed()) {
+            const cur = guest.webContents.getURL();
+            if (!cur || cur === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+          }
+        });
+    }
   }
   relayout();
   safeSend('mode-changed', mode);
 }
 
-async function applyAdblock(sess) {
-  try {
-    const { ElectronBlocker } = require('@ghostery/adblocker-electron');
-    const fsp = require('node:fs/promises');
-    const enginePath = path.join(app.getPath('userData'), 'adblock-engine.bin');
-    const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking((...args) => fetch(...args), {
-      path: enginePath,
-      read: fsp.readFile,
-      write: fsp.writeFile
-    });
-    blocker.enableBlockingInSession(sess);
-    headersCtrl.setAdblockHandler((details, cb) => blocker.onHeadersReceived(details, cb));
-    headersCtrl.setAdblockBeforeRequestHandler((details, cb) => blocker.onBeforeRequest(details, cb));
-    headersCtrl.install(sess);
-    console.log('[lunar] adblock enabled');
-  } catch (err) {
-    console.warn('[lunar] adblock unavailable, continuing without it:', err.message);
-  }
+let adblockPromise = null;
+function applyAdblock(sess) {
+  if (adblockPromise) return adblockPromise;
+  adblockPromise = (async () => {
+    try {
+      const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+      const fsp = require('node:fs/promises');
+      const enginePath = path.join(app.getPath('userData'), 'adblock-engine.bin');
+      const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking((...args) => fetch(...args), {
+        path: enginePath,
+        read: fsp.readFile,
+        write: fsp.writeFile
+      });
+      blocker.enableBlockingInSession(sess);
+      headersCtrl.setAdblockHandler((details, cb) => blocker.onHeadersReceived(details, cb));
+      headersCtrl.setAdblockBeforeRequestHandler((details, cb) => blocker.onBeforeRequest(details, cb));
+      headersCtrl.install(sess);
+      console.log('[lunar] adblock enabled');
+    } catch (err) {
+      adblockPromise = null;
+      console.warn('[lunar] adblock unavailable, continuing without it:', err.message);
+    }
+  })();
+  return adblockPromise;
 }
 
 function ytDlpPath() {
@@ -550,18 +565,16 @@ function createWindow() {
   const bootBackgroundServices = async () => {
     if (bgBooted) return;
     bgBooted = true;
-    await applyAdblock(sess);
     if (!guestReady()) return;
     if (loadSettings().playbackEngine === 'guest') {
+      await applyAdblock(sess);
+      if (!guestReady()) return;
       const cur = guest.webContents.getURL();
       if (!cur || cur === 'about:blank') {
         guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
       }
     } else if (!playbackRestored) {
       playbackRestored = true;
-      if (loadSettings().playbackEngine === 'direct') {
-        potProvider.warmUp().catch(() => {});
-      }
       restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
     }
   };
@@ -2039,7 +2052,12 @@ ipcMain.handle('set-settings', async (_e, patch) => {
     safeSend('direct:cmd', { type: 'stop' });
     if (guest && !guest.webContents.isDestroyed()) {
       const u = guest.webContents.getURL();
-      if (!u || u === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+      if (!u || u === 'about:blank') {
+        await applyAdblock(guest.webContents.session).catch(() => {});
+        if (guest && !guest.webContents.isDestroyed()) {
+          guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+        }
+      }
     }
   }
   if (next.playbackEngine === 'direct') {

@@ -16,6 +16,7 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
   let isMuted = false;
   let fadeTimer = null;
   let silenceTimer = null;
+  let suspendTimer = null;
   let silenceCount = 0;
   let vizRaf = 0;
   let lastEmitAt = 0;
@@ -56,6 +57,24 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
     for (let j = 0; j < n0; j++) eqNorm.push(tmp[j] / geo);
   }
   let freqBuf = null;
+  const vizBandsOut = new Float32Array(n0);
+
+  function cancelSuspend() {
+    if (suspendTimer) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
+  }
+
+  function scheduleSuspend() {
+    cancelSuspend();
+    suspendTimer = setTimeout(() => {
+      suspendTimer = null;
+      if (graph && graph.ac && graph.ac.state === 'running' && audio.paused) {
+        graph.ac.suspend().catch(() => {});
+      }
+    }, 2500);
+  }
 
   function ensurePitchShifterScript() {
     if (typeof window.SignalsmithStretch === 'function') {
@@ -164,7 +183,6 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
         freqBuf = new Float32Array(g.an.frequencyBinCount);
       }
       g.an.getFloatFrequencyData(freqBuf);
-      const bands = new Array(n0);
       for (let i = 0; i < n0; i++) {
         const lo = bandRanges[i][0];
         const hi = Math.min(bandRanges[i][1], freqBuf.length);
@@ -172,13 +190,17 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
         for (let j = lo; j < hi; j++) {
           sum += Math.pow(10, freqBuf[j] / 20);
         }
-        bands[i] = Math.round(Math.min(3, sum * eqNorm[i]) * 10000) / 10000;
+        vizBandsOut[i] = Math.round(Math.min(3, sum * eqNorm[i]) * 10000) / 10000;
       }
       if (typeof onVizLevels === 'function') {
-        onVizLevels({ bands, bass: bands[0] || 0 });
+        onVizLevels({ bands: vizBandsOut, bass: vizBandsOut[0] || 0 });
       }
     };
     vizRaf = requestAnimationFrame(tick);
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', syncVizLoop);
   }
 
   function syncSilenceTimer() {
@@ -390,6 +412,19 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
       return;
     }
     if (chunkQueue.length > 0) {
+      if (sourceBuffer.buffered && sourceBuffer.buffered.length > 0) {
+        const cur = audio.currentTime || 0;
+        const bStart = sourceBuffer.buffered.start(0);
+        if (cur - bStart > 75) {
+          const removeEnd = Math.max(bStart, cur - 45);
+          if (removeEnd > bStart + 1) {
+            try {
+              sourceBuffer.remove(bStart, removeEnd);
+              return;
+            } catch { /* ignore */ }
+          }
+        }
+      }
       const next = chunkQueue.shift();
       try {
         sourceBuffer.appendBuffer(next);
@@ -424,11 +459,14 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
   }
 
   audio.addEventListener('play', () => {
+    cancelSuspend();
+    if (graph && graph.ac && graph.ac.state === 'suspended') graph.ac.resume().catch(() => {});
     syncVizLoop();
     emitState(true);
   });
   audio.addEventListener('pause', () => {
     stopVizLoop();
+    scheduleSuspend();
     emitState(true);
   });
   audio.addEventListener('seeked', () => emitState(true));
@@ -480,6 +518,8 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
 
     const g = ensureGraph();
     await applyAudioGraphSettings(settings);
+    if (pausedByUser) scheduleSuspend();
+    else cancelSuspend();
     if (g && g.vol) {
       const targetGain = isMuted ? 0 : desiredVol01;
       const fadeSec = Number(currentSettings.fadeInSec) || 0;
@@ -581,6 +621,7 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
   function play() {
     if (!active || !currentVideoId) return;
     pausedByUser = false;
+    cancelSuspend();
     if (graph && graph.ac.state === 'suspended') graph.ac.resume().catch(() => {});
     audio.play().catch(() => {});
   }
@@ -589,6 +630,7 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
     pausedByUser = true;
     clearFade();
     audio.pause();
+    scheduleSuspend();
   }
 
   function toggle() {
@@ -676,6 +718,7 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
     ignoreErrors = true;
     activeStreamId++;
     clearFade();
+    cancelSuspend();
     stopVizLoop();
     if (silenceTimer) { clearInterval(silenceTimer); silenceTimer = null; }
     audio.pause();

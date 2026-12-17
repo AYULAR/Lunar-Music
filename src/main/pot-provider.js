@@ -101,10 +101,15 @@ window.__lunarPot = {
  * in-memory Electron session on `https://music.youtube.com` without loading
  * the heavy YouTube Music web app.
  */
-function createPoTokenProvider({ BrowserWindow, session, net }) {
+function createPoTokenProvider({ BrowserWindow, session, net, idleDestroyMs = 90000 }) {
   let potWin = null;
   let readyPromise = null;
   let protocolInstalled = false;
+  let idleTimer = null;
+  let inFlight = 0;
+  const tokenCache = new Map();
+  const TOKEN_CACHE_TTL_MS = 30 * 60 * 1000;
+  const TOKEN_CACHE_MAX = 30;
 
   const bgDistDir = path.resolve(path.dirname(require.resolve('bgutils-js/botguard')), '..');
 
@@ -136,7 +141,29 @@ function createPoTokenProvider({ BrowserWindow, session, net }) {
     });
   }
 
+  function clearIdleTimer() {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function scheduleIdleDestroy() {
+    clearIdleTimer();
+    if (!idleDestroyMs || idleDestroyMs <= 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (inFlight > 0) return;
+      readyPromise = null;
+      if (potWin && !potWin.isDestroyed()) {
+        try { potWin.destroy(); } catch { /* ignore */ }
+      }
+      potWin = null;
+    }, idleDestroyMs);
+  }
+
   async function ensureWindow() {
+    clearIdleTimer();
     if (potWin && !potWin.isDestroyed() && readyPromise) {
       await readyPromise;
       return potWin;
@@ -168,21 +195,58 @@ function createPoTokenProvider({ BrowserWindow, session, net }) {
   async function mint(contentBinding) {
     const binding = String(contentBinding || '');
     if (!binding) throw new Error('PO token contentBinding is required');
-    const win = await ensureWindow();
-    const res = await win.webContents.executeJavaScript(
-      `window.__lunarPot.mint(${JSON.stringify(binding)})`
-    );
-    return {
-      bytes: new Uint8Array(res.bytes),
-      str: String(res.str || '')
-    };
+    const cached = tokenCache.get(binding);
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        bytes: new Uint8Array(cached.bytes),
+        str: cached.str
+      };
+    }
+    inFlight++;
+    clearIdleTimer();
+    try {
+      const win = await ensureWindow();
+      const res = await win.webContents.executeJavaScript(
+        `window.__lunarPot.mint(${JSON.stringify(binding)})`
+      );
+      const out = {
+        bytes: new Uint8Array(res.bytes),
+        str: String(res.str || '')
+      };
+      if (out.str) {
+        tokenCache.delete(binding);
+        tokenCache.set(binding, {
+          bytes: new Uint8Array(out.bytes),
+          str: out.str,
+          expiresAt: Date.now() + TOKEN_CACHE_TTL_MS
+        });
+        while (tokenCache.size > TOKEN_CACHE_MAX) {
+          const oldest = tokenCache.keys().next().value;
+          if (!oldest) break;
+          tokenCache.delete(oldest);
+        }
+      }
+      return out;
+    } finally {
+      inFlight = Math.max(0, inFlight - 1);
+      if (inFlight === 0) scheduleIdleDestroy();
+    }
   }
 
   async function warmUp() {
-    await ensureWindow();
+    inFlight++;
+    clearIdleTimer();
+    try {
+      await ensureWindow();
+    } finally {
+      inFlight = Math.max(0, inFlight - 1);
+      if (inFlight === 0) scheduleIdleDestroy();
+    }
   }
 
   function destroy() {
+    clearIdleTimer();
+    tokenCache.clear();
     readyPromise = null;
     if (potWin && !potWin.isDestroyed()) {
       try { potWin.destroy(); } catch { /* ignore */ }

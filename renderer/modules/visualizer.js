@@ -54,6 +54,9 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   let cachedGrad = null;
   let cachedFloorGrad = null;
   let cachedCrestGrad = null;
+  let cachedRgbKey = '';
+  let cachedPartsRgb = [167, 139, 250];
+  let cachedHsl = [258, 0.9, 0.76];
   let lastDrawAt = 0;
   let vizTarget = { bass: 0, level: 0 };
   let vizBarWidthRatio = 0.66;
@@ -263,12 +266,23 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const bw = Math.max(2, slot * vizBarWidthRatio);
     const isLight = typeof document !== 'undefined' && document.body.classList.contains('light');
     const isGaming = vizColorMode === 'gaming';
-    const partsRgb = isGaming
-      ? hslToRgb((now * 0.045) % 360, 0.85, 0.6)
-      : vizColorMode === 'custom'
-        ? vizCustomColor
-        : rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
-    const [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
+    let partsRgb;
+    let baseHue, baseSat, baseLight;
+    if (isGaming) {
+      partsRgb = hslToRgb((now * 0.045) % 360, 0.85, 0.6);
+      [baseHue, baseSat, baseLight] = rgbToHsl(partsRgb);
+    } else {
+      const rgbKey = `${vizColorMode}:${rgb}`;
+      if (cachedRgbKey !== rgbKey) {
+        cachedPartsRgb = vizColorMode === 'custom'
+          ? vizCustomColor
+          : rgb.split(',').map((s) => parseInt(s.trim(), 10) || 0);
+        cachedHsl = rgbToHsl(cachedPartsRgb);
+        cachedRgbKey = rgbKey;
+      }
+      partsRgb = cachedPartsRgb;
+      [baseHue, baseSat, baseLight] = cachedHsl;
+    }
     const gradKey = `${vizCanvasH}:${vizCanvasW}:${Math.round(maxH)}:${vizColorMode}:${rgb}:${bars}:${isLight ? 1 : 0}:${isGaming ? Math.floor(now / 120) : ''}`;
     if (!cachedGrad || cachedGradKey !== gradKey) {
       buildPaletteCache(gradKey, availW, maxH, isLight, isGaming, baseHue, baseSat, baseLight, partsRgb);
@@ -375,6 +389,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const speedBoost = 1 + vizCurrent.bass * 1.4;
     const pAlphaScale = isDecaying ? Math.min(1, maxSettled * 4) : 1;
     if (pAlphaScale > 0.02) {
+      ctx.save();
+      ctx.fillStyle = `rgb(${rgb})`;
       for (const p of vizParticles) {
         if (isPlaying || vizCurrent.level > 0.02) {
           p.y -= p.s * speedBoost * dtSec;
@@ -382,11 +398,12 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         if (p.y < -4) { p.y = vizCanvasH + 4; p.fx = Math.random(); }
         const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(nowSec * 0.9 + p.ph));
         const sway = Math.sin(nowSec * 0.4 + p.ph) * 6;
-        ctx.fillStyle = `rgba(${rgb}, ${(0.22 * tw * pAlphaScale).toFixed(3)})`;
+        ctx.globalAlpha = 0.22 * tw * pAlphaScale;
         ctx.beginPath();
         ctx.arc(p.fx * availW + sway, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
     }
 
     return isDecaying && maxSettled < 0.003 && vizCurrent.level < 0.003;
@@ -405,8 +422,9 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const k = 1 - Math.exp(-dt / 90);
     vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
     vizCurrent.level += (vizTarget.level - vizCurrent.level) * k;
-    setVizVars(vizCurrent.bass, vizCurrent.level);
-    if (getExpanded() && !document.body.classList.contains('closing')) {
+    const expanded = getExpanded();
+    if (expanded) setVizVars(vizCurrent.bass, vizCurrent.level);
+    if (expanded && !document.body.classList.contains('closing')) {
       const settled = drawVizCanvas(dt);
       if (settled) {
         isDecaying = false;

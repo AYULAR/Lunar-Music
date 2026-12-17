@@ -164,7 +164,7 @@ const viz = createVisualizer({
   getToolbarEl: () => document.getElementById('toolbar'),
   artGlowEl: document.querySelector('.art-glow')
 });
-const { syncVizState, applyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
+const { syncVizState, applyVisualizer: rawApplyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
 
 const directPlayer = createDirectPlayer({
@@ -172,9 +172,13 @@ const directPlayer = createDirectPlayer({
   onEnded: (videoId) => window.lunar.reportDirectEnded(videoId),
   onError: (videoId, message) => window.lunar.reportDirectError({ videoId, message }),
   onVizLevels: (lv) => viz.setLevels(lv),
-  isVizWanted: () => document.body.classList.contains('visualizer-on') && !lowPowerSetting && !reduceMotionSetting,
+  isVizWanted: () => document.body.classList.contains('viz-on') && document.body.classList.contains('expanded') && !document.hidden && !lowPowerSetting && !reduceMotionSetting,
   onSeekStream: (sec) => window.lunar.directSeekStream(sec)
 });
+const applyVisualizer = (on) => {
+  rawApplyVisualizer(on);
+  directPlayer.syncVizLoop();
+};
 window.lunar.onDirectCmd((cmd) => directPlayer.handleCommand(cmd));
 window.lunar.onDirectStreamMeta((meta) => directPlayer.handleStreamMeta(meta));
 window.lunar.onDirectStreamChunk((streamId, chunk) => directPlayer.handleStreamChunk(streamId, chunk));
@@ -187,6 +191,7 @@ function applyReduceMotion(on) {
   reduceMotionSetting = !!on;
   document.body.classList.toggle('reduced-motion', reduceMotionSetting);
   viz.setReduceMotion(reduceMotionSetting);
+  directPlayer.syncVizLoop();
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
 }
 let lowPowerSetting = false;
@@ -194,6 +199,7 @@ function applyLowPowerMode(on) {
   lowPowerSetting = !!on;
   document.body.classList.toggle('low-power', lowPowerSetting);
   viz.setLowPower(lowPowerSetting);
+  directPlayer.syncVizLoop();
   if (lowPowerSetting && typeof hideSplash === 'function') hideSplash();
 }
 function applyUnofficialNote(on) {
@@ -371,6 +377,7 @@ function openExpanded() {
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
   syncVizState();
+  directPlayer.syncVizLoop();
   window.lunar.setVizActive(true).catch(() => {});
   if (currentTrackKind === 'video') setTimeout(() => setVideoMode(true), 60);
 }
@@ -384,6 +391,7 @@ function closeExpanded() {
     document.body.classList.remove('expanded', 'closing', 'theater');
     syncTheaterBtn();
     syncVizState();
+    directPlayer.syncVizLoop();
     if (expandedMedia === 'video') setVideoMode(false);
   }, dur);
 }
