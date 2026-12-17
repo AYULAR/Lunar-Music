@@ -1,5 +1,6 @@
 const AUTH_OR_CAPTCHA_RE = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com)$/i;
 const RECAPTCHA_RE = /(?:gstatic\.com|google\.com)\/recaptcha/i;
+const YTM_STATS_RE = /^https:\/\/(?:music|s)\.youtube\.com\/api\/stats\/(?:playback|watchtime)\b/;
 
 /**
  * Determine whether a hidden guest resource request can be safely skipped while headless.
@@ -49,6 +50,10 @@ function patchMusicCspHeaders(details, responseHeaders) {
   return modified ? cloned : null;
 }
 
+function shouldBypassAdblockForStats(url, allowYtmStats) {
+  return Boolean(allowYtmStats) && YTM_STATS_RE.test(String(url || ''));
+}
+
 /**
  * Chain optional adblocker `onHeadersReceived` and `onBeforeRequest` hooks
  * with `patchMusicCspHeaders` and headless resource blocking on one session.
@@ -57,6 +62,7 @@ function createSessionHeadersController(opts = {}) {
   let adblockHeadersHandler = null;
   let adblockBeforeRequestHandler = null;
   const isHeadlessFn = typeof opts.isHeadless === 'function' ? opts.isHeadless : () => false;
+  const allowYtmStatsFn = typeof opts.allowYtmStats === 'function' ? opts.allowYtmStats : () => false;
 
   function setAdblockHandler(fn) {
     adblockHeadersHandler = typeof fn === 'function' ? fn : null;
@@ -80,6 +86,10 @@ function createSessionHeadersController(opts = {}) {
         callback({ cancel: true });
         return;
       }
+      if (shouldBypassAdblockForStats(details && details.url, allowYtmStatsFn())) {
+        callback({});
+        return;
+      }
       if (adblockBeforeRequestHandler) {
         adblockBeforeRequestHandler(details, callback);
       } else {
@@ -90,4 +100,9 @@ function createSessionHeadersController(opts = {}) {
   return { setAdblockHandler, setAdblockBeforeRequestHandler, install };
 }
 
-module.exports = { shouldBlockGuestResource, patchMusicCspHeaders, createSessionHeadersController };
+module.exports = {
+  shouldBlockGuestResource,
+  patchMusicCspHeaders,
+  shouldBypassAdblockForStats,
+  createSessionHeadersController
+};

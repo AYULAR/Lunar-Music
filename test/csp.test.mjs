@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { patchMusicCspHeaders, shouldBlockGuestResource } = require('../src/main/csp.js');
+const { patchMusicCspHeaders, shouldBlockGuestResource, shouldBypassAdblockForStats } = require('../src/main/csp.js');
 
 test('shouldBlockGuestResource blocks images and fonts only while headless and preserves auth/captcha', () => {
   assert.equal(
@@ -67,5 +67,24 @@ test('patchMusicCspHeaders ignores non-mainFrame and non-music hosts', () => {
   assert.equal(
     patchMusicCspHeaders({ resourceType: 'mainFrame', url: 'https://www.youtube.com/watch?v=abc' }, headers),
     null
+  );
+});
+
+test('shouldBypassAdblockForStats allows YTM stats URLs only when allowYtmStats is true', () => {
+  assert.equal(
+    shouldBypassAdblockForStats('https://music.youtube.com/api/stats/playback?cpn=abc', true),
+    true
+  );
+  assert.equal(
+    shouldBypassAdblockForStats('https://s.youtube.com/api/stats/watchtime?cpn=abc', true),
+    true
+  );
+  assert.equal(
+    shouldBypassAdblockForStats('https://music.youtube.com/api/stats/playback?cpn=abc', false),
+    false
+  );
+  assert.equal(
+    shouldBypassAdblockForStats('https://music.youtube.com/youtubei/v1/log_event', true),
+    false
   );
 });

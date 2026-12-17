@@ -51,6 +51,7 @@ const MUSIC_HOME = 'https://music.youtube.com/';
 
 const { SETTINGS_DEFAULTS, createSettingsStore } = require('./src/main/settings');
 const { createSessionHeadersController } = require('./src/main/csp');
+const { createYtmHistoryTracker } = require('./src/main/ytm-history');
 const {
   guestGetState,
   guestToggle,
@@ -131,7 +132,15 @@ const sabrEngine = createSabrEngine({
   onError: (streamId, msg) => safeSend('direct:stream-error', streamId, msg)
 });
 const headersCtrl = createSessionHeadersController({
-  isHeadless: () => !videoMode && mode !== 'browse'
+  isHeadless: () => !videoMode && mode !== 'browse',
+  allowYtmStats: () => loadSettings().recordYtmHistory !== false
+});
+const ytmHistory = createYtmHistoryTracker({
+  fetchFn: (url, init) => session.fromPartition(PARTITION).fetch(url, {
+    ...init,
+    credentials: 'include'
+  }),
+  log: (...args) => console.log(...args)
 });
 const queue = createQueueManager({
   fetchGuestQueueItems: (id) => fetchGuestQueueItems(id),
@@ -931,8 +940,7 @@ function refreshYtmSessionCookies() {
   const now = Date.now();
   if (now - lastCookieRefreshAt < 15 * 60 * 1000) return;
   lastCookieRefreshAt = now;
-  electronNet.fetch('https://music.youtube.com/generate_204', {
-    session: session.fromPartition(PARTITION),
+  session.fromPartition(PARTITION).fetch('https://music.youtube.com/generate_204', {
     credentials: 'include'
   }).catch(() => {});
 }
@@ -1444,11 +1452,6 @@ async function restorePlaybackState() {
     }
   }
 }
-let historyInfo = null;
-let historyInfoId = '';
-let historyPingAt = 0;
-let historyFinalSent = false;
-let historyFirstWatchSent = false;
 let historyLastTime = 0;
 let lastAudioApplyAt = 0;
 let lastVolumeApplyAt = 0;
@@ -1456,23 +1459,29 @@ let historyRegisteringId = '';
 function registerYtmHistory(state) {
   if (loadSettings().recordYtmHistory === false) return;
   if (!state || !state.videoId || state.isAd) return;
+  const active = ytmHistory.getActive();
   if (state.paused) {
-    if (historyInfo && historyInfoId === state.videoId && !historyFinalSent) {
-      historyFinalSent = true;
-      historyInfo.updateWatchTime(state.currentTime || 0).catch(() => {});
+    if (active && active.videoId === state.videoId && !active.finalSent) {
+      ytmHistory.sendWatchtime({
+        currentTime: state.currentTime || 0,
+        state: 'paused',
+        isFinal: true
+      }).then((res) => {
+        if (res) apiCache.delete('history-account');
+      });
     }
     return;
   }
-  historyFinalSent = false;
   if (state.videoId !== lastHistoryId && state.videoId !== historyRegisteringId) {
-    if (historyInfo && historyInfoId && historyInfoId !== state.videoId && !historyFinalSent) {
-      historyInfo.updateWatchTime(historyLastTime || 1).catch(() => {});
+    if (active && active.videoId && active.videoId !== state.videoId && !active.finalSent) {
+      ytmHistory.sendWatchtime({
+        currentTime: historyLastTime || 1,
+        state: 'paused',
+        isFinal: true
+      }).catch(() => {});
     }
     const id = state.videoId;
     historyRegisteringId = id;
-    historyInfo = null;
-    historyInfoId = '';
-    historyFirstWatchSent = false;
     historyLastTime = state.currentTime || 0;
     refreshYtmSessionCookies();
     (async () => {
@@ -1481,11 +1490,14 @@ function registerYtmHistory(state) {
       const info = await auth.music.getInfo(id);
       if (historyRegisteringId !== id) return;
       if (loadSettings().recordYtmHistory === false) return;
-      historyInfo = info;
-      historyInfoId = id;
-      historyFirstWatchSent = false;
-      historyPingAt = Date.now();
-      await info.addToWatchHistory();
+      await ytmHistory.startTrack({
+        videoId: id,
+        info,
+        currentTime: state.currentTime || 0,
+        duration: state.duration || 0,
+        volume: state.volume,
+        muted: state.muted
+      });
       lastHistoryId = id;
       console.log('[lunar] history registered (YTM):', id);
       apiCache.delete('history-account');
@@ -1495,12 +1507,20 @@ function registerYtmHistory(state) {
     return;
   }
   historyLastTime = state.currentTime || 0;
-  const elapsed = Date.now() - historyPingAt;
-  if (historyInfo && historyInfoId === state.videoId && ((!historyFirstWatchSent && elapsed > 5000) || elapsed > 25000)) {
-    historyFirstWatchSent = true;
-    historyPingAt = Date.now();
-    historyInfo.updateWatchTime(state.currentTime || 0).catch((err) => console.log('[lunar] history watchtime failed:', err.message));
-    apiCache.delete('history-account');
+  if (active && active.videoId === state.videoId) {
+    const elapsed = Date.now() - active.lastPingAt;
+    if ((!active.firstWatchSent && elapsed > 5000) || elapsed > 25000) {
+      ytmHistory.sendWatchtime({
+        currentTime: state.currentTime || 0,
+        state: 'playing',
+        isFinal: false
+      }).then((res) => {
+        if (res) {
+          apiCache.delete('history-account');
+          apiCache.delete('home');
+        }
+      });
+    }
   }
 }
 
