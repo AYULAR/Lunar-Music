@@ -131,6 +131,7 @@ contextBridge.exposeInMainWorld('lunar', {
   reportDirectState: (state) => ipcRenderer.send('direct:state', state),
   reportDirectEnded: (videoId) => ipcRenderer.send('direct:ended', videoId),
   reportDirectError: (info) => ipcRenderer.send('direct:error', info),
+  reportDirectCrossfade: (info) => ipcRenderer.send('direct:crossfade', info),
   directSeekStream: (sec) => ipcRenderer.invoke('direct:seek-stream', sec),
   switchToGuestFallback: () => ipcRenderer.invoke('direct:fallback-to-guest'),
   getUpdateState: () => ipcRenderer.invoke('updater:get-state'),

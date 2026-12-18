@@ -1222,7 +1222,8 @@ function playDirectItem(item, opts = {}) {
     meta: item,
     settings: st,
     startPaused: !!opts.startPaused,
-    seekSec
+    seekSec,
+    crossfadeSec: Number(opts.crossfadeSec) || 0
   });
   sabrEngine.startStream(item.id, { startTimeMs: Math.round(seekSec * 1000) });
   loadRadioQueue(item.id).then(() => {
@@ -1234,11 +1235,12 @@ function playDirectItem(item, opts = {}) {
     if (nextItem && nextItem.id) sabrEngine.prefetch(nextItem.id);
   }).catch(() => {});
 }
-async function directAdvance(dir) {
+async function directAdvance(dir, opts = {}) {
+  const cf = Number(opts.crossfadeSec) || 0;
   if (dir > 0) {
     const seededNext = queue.advanceItem();
     if (seededNext) {
-      playDirectItem(seededNext);
+      playDirectItem(seededNext, { crossfadeSec: cf });
       return { custom: true, item: seededNext };
     }
     if (directShuffle && radioQueue.length > 1) {
@@ -1246,17 +1248,17 @@ async function directAdvance(dir) {
       if (nextIdx === radioIndex) nextIdx = (nextIdx + 1) % radioQueue.length;
       radioIndex = nextIdx;
       const pick = radioQueue[radioIndex];
-      playDirectItem(pick);
+      playDirectItem(pick, { crossfadeSec: cf });
       return { custom: false, item: pick };
     }
     if (radioIndex >= 0 && radioIndex + 1 < radioQueue.length) {
       radioIndex++;
-      playDirectItem(radioQueue[radioIndex]);
+      playDirectItem(radioQueue[radioIndex], { crossfadeSec: cf });
       return { custom: false, item: radioQueue[radioIndex] };
     }
     if (directRepeat === 'all' && radioQueue.length) {
       radioIndex = 0;
-      playDirectItem(radioQueue[0]);
+      playDirectItem(radioQueue[0], { crossfadeSec: cf });
       return { custom: false, item: radioQueue[0] };
     }
     return null;
@@ -1305,6 +1307,17 @@ ipcMain.on('direct:ended', (_e, videoId) => {
     return;
   }
   directAdvance(1).catch(() => {});
+});
+ipcMain.on('direct:crossfade', (_e, info) => {
+  if (loadSettings().playbackEngine !== 'direct' || !directMeta || !info || info.videoId !== directMeta.id) return;
+  if (sleepTimer && sleepTimer.mode === 'trackEnd') return;
+  const fadeSec = Math.max(0, Math.min(12, Number(info.fadeSec) || 0));
+  if (fadeSec <= 0) return;
+  if (directRepeat === 'one') {
+    playDirectItem(directMeta, { fromPrev: true, crossfadeSec: fadeSec });
+    return;
+  }
+  directAdvance(1, { crossfadeSec: fadeSec }).catch(() => {});
 });
 async function switchDirectToGuest({ reason = '', message = '', auto = false } = {}) {
   const trackToReplay = directMeta
@@ -2298,7 +2311,7 @@ ipcMain.handle('set-settings', async (_e, patch) => {
     if (patch && (patch.eqEnabled !== undefined || patch.eqGains !== undefined || patch.preampDb !== undefined
         || patch.limiter !== undefined || patch.loudnessNormalize !== undefined || patch.skipSilence !== undefined
         || patch.pitchSemitones !== undefined || patch.pitchPreserveFormant !== undefined
-        || patch.outputDeviceId !== undefined || patch.fadeInSec !== undefined || patch.visualizer !== undefined
+        || patch.outputDeviceId !== undefined || patch.fadeInSec !== undefined || patch.crossfadeSec !== undefined || patch.visualizer !== undefined
         || patch.lowPowerMode !== undefined || patch.reduceMotion !== undefined)) {
       safeSend('direct:cmd', { type: 'settings', settings: next });
     }

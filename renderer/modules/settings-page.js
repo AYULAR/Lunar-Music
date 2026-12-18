@@ -180,6 +180,7 @@ export function renderSettingsPage(deps) {
   }
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; saveSettingsPatch({ skipSilence: v }); });
   slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; saveSettingsPatch({ fadeInSec: v }); });
+  slider(audio, 'クロスフェード（Direct Engine）', 0, 12, 1, st.crossfadeSec || 0, (v) => (v ? `${v}秒` : 'オフ'), (v) => { st.crossfadeSec = v; saveSettingsPatch({ crossfadeSec: v }); });
   const outRow = row(audio, '出力デバイス');
   const sel = document.createElement('select');
   sel.className = 'settings-select';

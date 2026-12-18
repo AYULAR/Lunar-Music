@@ -175,7 +175,8 @@ const directPlayer = createDirectPlayer({
   onError: (videoId, message, streamId) => window.lunar.reportDirectError({ videoId, message, streamId }),
   onVizLevels: (lv) => viz.setLevels(lv),
   isVizWanted: () => document.body.classList.contains('viz-on') && document.body.classList.contains('expanded') && !document.hidden && !lowPowerSetting && !reduceMotionSetting,
-  onSeekStream: (sec) => window.lunar.directSeekStream(sec)
+  onSeekStream: (sec) => window.lunar.directSeekStream(sec),
+  onCrossfade: (info) => window.lunar.reportDirectCrossfade(info)
 });
 const applyVisualizer = (on) => {
   rawApplyVisualizer(on);
