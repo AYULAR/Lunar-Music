@@ -12,6 +12,9 @@
     "type": "git",
     "url": "https://github.com/AYULAR/Lunar-Music"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "electron .",
     "check": "node scripts/check.mjs",
