@@ -27,7 +27,7 @@ jobs:
             yt_dlp_asset: yt-dlp_linux
             yt_dlp_name: yt-dlp
           - os: macos-latest
-            target: dmg
+            target: "dmg zip"
             yt_dlp_asset: yt-dlp_macos
             yt_dlp_name: yt-dlp
     runs-on: ${{ matrix.os }}

@@ -220,6 +220,25 @@ if (els.engineNoticeClose) {
   els.engineNoticeClose.addEventListener('click', hideEngineNotice);
 }
 
+let updateState = null;
+window.lunar.getUpdateState().then((s) => {
+  if (!s) return;
+  updateState = s;
+  if (currentView === 'page' && currentNav && currentNav.kind === 'settings') renderSettingsPage();
+}).catch(() => {});
+window.lunar.onUpdateState((s) => {
+  if (!s) return;
+  updateState = s;
+  if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
+    renderSettingsPage();
+  }
+  if (s.status === 'available' && s.availableVersion) {
+    showToast({ title: `新しいバージョン v${s.availableVersion} が利用可能です`, artist: '設定 → アップデートから確認できます', artwork: '' });
+  } else if (s.status === 'downloaded' && s.availableVersion) {
+    showToast({ title: `v${s.availableVersion} のダウンロードが完了しました`, artist: '設定から再起動してインストールできます', artwork: '' });
+  }
+});
+
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;
 function applyReduceMotion(on) {
@@ -1724,7 +1743,12 @@ function renderSettingsPage() {
     openShortcutsModal,
     listAudioOutputs: () => window.lunar.listAudioOutputs(),
     setSpeed: (v) => window.lunar.setSpeed(v),
-    pickDownloadDir: () => window.lunar.pickDownloadDir()
+    pickDownloadDir: () => window.lunar.pickDownloadDir(),
+    getUpdateState: () => updateState,
+    checkForUpdates: () => window.lunar.checkForUpdates(),
+    downloadUpdate: () => window.lunar.downloadUpdate(),
+    installUpdate: () => window.lunar.installUpdate(),
+    openReleasePage: () => window.lunar.openReleasePage()
   });
 }
 

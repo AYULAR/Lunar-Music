@@ -8,6 +8,10 @@ files:
   - renderer/**
   - build/icon.png
   - package.json
+publish:
+  provider: github
+  owner: AYULAR
+  repo: Lunar-Music
 directories:
   output: release
 extraResources:
@@ -25,6 +29,7 @@ win:
 mac:
   target:
     - dmg
+    - zip
 linux:
   target:
     - AppImage

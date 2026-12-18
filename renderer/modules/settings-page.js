@@ -23,7 +23,12 @@ export function renderSettingsPage(deps) {
     openShortcutsModal,
     listAudioOutputs,
     setSpeed,
-    pickDownloadDir
+    pickDownloadDir,
+    getUpdateState,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
+    openReleasePage
   } = deps;
 
   const curSettings = getCurrentSettings();
@@ -383,4 +388,64 @@ export function renderSettingsPage(deps) {
     if (!v) { try { localStorage.removeItem('lunar-recent-searches'); } catch { /* ignore */ } }
   });
   toggle(privacy, '検索候補に最近再生した曲を表示', st.showRecentPlays !== false, (v) => { st.showRecentPlays = v; saveSettingsPatch({ showRecentPlays: v }); });
+
+  const updGroup = group('アップデート');
+  const upd = (typeof getUpdateState === 'function' ? getUpdateState() : null) || {};
+  const verRow = row(updGroup, '現在のバージョン');
+  const verVal = document.createElement('span');
+  verVal.className = 's-val';
+  verVal.textContent = upd.currentVersion ? `v${upd.currentVersion}` : '—';
+  verRow.appendChild(verVal);
+
+  toggle(updGroup, '更新を自動確認', st.autoCheckUpdates !== false, (v) => {
+    st.autoCheckUpdates = v;
+    saveSettingsPatch({ autoCheckUpdates: v });
+  });
+
+  const updRow = row(updGroup, 'アップデート確認');
+  const updStatus = document.createElement('span');
+  updStatus.className = 's-val';
+  if (upd.status === 'checking') updStatus.textContent = '確認中...';
+  else if (upd.status === 'available') updStatus.textContent = `v${upd.availableVersion} が利用可能`;
+  else if (upd.status === 'downloading') updStatus.textContent = `ダウンロード中 (${upd.progress || 0}%)`;
+  else if (upd.status === 'downloaded') updStatus.textContent = `v${upd.availableVersion || ''} 準備完了`;
+  else if (upd.status === 'not-available') updStatus.textContent = '最新です';
+  else if (upd.status === 'error') updStatus.textContent = `エラー${upd.message ? `: ${upd.message}` : ''}`;
+  else updStatus.textContent = '未確認';
+
+  const checkBtn = document.createElement('button');
+  checkBtn.type = 'button';
+  checkBtn.className = 'chip';
+  checkBtn.textContent = '今すぐ確認';
+  checkBtn.disabled = upd.status === 'checking' || upd.status === 'downloading';
+  checkBtn.addEventListener('click', () => {
+    if (typeof checkForUpdates === 'function') checkForUpdates().catch(() => {});
+  });
+  updRow.append(updStatus, checkBtn);
+
+  if (upd.status === 'available' && upd.canInstall && typeof downloadUpdate === 'function') {
+    const dlUpdBtn = document.createElement('button');
+    dlUpdBtn.type = 'button';
+    dlUpdBtn.className = 'chip active';
+    dlUpdBtn.textContent = '更新をダウンロード';
+    dlUpdBtn.addEventListener('click', () => { downloadUpdate().catch(() => {}); });
+    updRow.appendChild(dlUpdBtn);
+  } else if (upd.status === 'downloaded' && typeof installUpdate === 'function') {
+    const instBtn = document.createElement('button');
+    instBtn.type = 'button';
+    instBtn.className = 'chip active';
+    instBtn.textContent = '再起動してインストール';
+    instBtn.addEventListener('click', () => { installUpdate().catch(() => {}); });
+    updRow.appendChild(instBtn);
+  }
+
+  if ((upd.fallbackToManual || (upd.status === 'available' && !upd.canInstall) || upd.status === 'error')
+      && typeof openReleasePage === 'function') {
+    const relBtn = document.createElement('button');
+    relBtn.type = 'button';
+    relBtn.className = 'chip';
+    relBtn.textContent = 'GitHub Releases を開く';
+    relBtn.addEventListener('click', () => { openReleasePage().catch(() => {}); });
+    updRow.appendChild(relBtn);
+  }
 }

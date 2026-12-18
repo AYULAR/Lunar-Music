@@ -132,5 +132,15 @@ contextBridge.exposeInMainWorld('lunar', {
   reportDirectEnded: (videoId) => ipcRenderer.send('direct:ended', videoId),
   reportDirectError: (info) => ipcRenderer.send('direct:error', info),
   directSeekStream: (sec) => ipcRenderer.invoke('direct:seek-stream', sec),
-  switchToGuestFallback: () => ipcRenderer.invoke('direct:fallback-to-guest')
+  switchToGuestFallback: () => ipcRenderer.invoke('direct:fallback-to-guest'),
+  getUpdateState: () => ipcRenderer.invoke('updater:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  openReleasePage: () => ipcRenderer.invoke('updater:open-release'),
+  onUpdateState: (cb) => {
+    const fn = (_e, s) => cb(s);
+    ipcRenderer.on('updater:state', fn);
+    return () => ipcRenderer.removeListener('updater:state', fn);
+  }
 });
