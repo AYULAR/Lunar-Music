@@ -1,5 +1,5 @@
 import {
-  pageScrollKey, fmt, fmtSpeed, fmtSemis, barePlId,
+  pageScrollKey, fmt, fmtSpeed, barePlId,
   hiResThumb, ytimgDowngrade, parseHexRgb, greeting
 } from './modules/utils.js';
 import {
@@ -15,6 +15,7 @@ import { renderSettingsPage as renderSettingsPageView } from './modules/settings
 import { renderStatsPage as renderStatsPageView } from './modules/stats-page.js';
 import { createLyricsPanel } from './modules/lyrics-panel.js';
 import { createQueuePanel } from './modules/queue-panel.js';
+import { createPlayerControls } from './modules/player-controls.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -62,7 +63,6 @@ const els = {
 };
 
 let duration = 0;
-let seeking = false;
 let mode = 'player';
 let currentArtwork = '';
 let currentVideoId = '';
@@ -348,30 +348,6 @@ function setBlurArtwork(url) {
   activeBlur = next;
 }
 
-let abLoop = null;
-function updateSeekFill(pct) {
-  let bg;
-  if (abLoop && duration > 0) {
-    const aPct = Math.min(100, Math.max(0, (abLoop.a / duration) * 100));
-    const bPct = abLoop.b != null ? Math.min(100, Math.max(0, (abLoop.b / duration) * 100)) : 100;
-    const clampPct = Math.min(100, Math.max(0, pct));
-    const segColor = document.body.classList.contains('light') ? 'rgba(var(--accent-rgb),.65)' : 'rgba(var(--accent-rgb),.45)';
-    const pts = [...new Set([0, 100, clampPct, aPct, bPct])].sort((x, y) => x - y);
-    const stops = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const from = pts[i], to = pts[i + 1];
-      const mid = (from + to) / 2;
-      const color = mid <= clampPct ? 'var(--accent)'
-        : (mid >= aPct && mid <= bPct ? segColor : 'var(--seek-track)');
-      stops.push(`${color} ${from}% ${to}%`);
-    }
-    bg = `linear-gradient(90deg, ${stops.join(', ')})`;
-  } else {
-    bg = `linear-gradient(90deg, var(--accent) ${pct}%, var(--seek-track) ${pct}%)`;
-  }
-  els.seek.style.setProperty('--seek-fill', bg);
-}
-
 /* ---------------- view navigation ---------------- */
 const VIEWS = { search: els.searchView, page: els.pageView };
 let currentNav = { type: 'player' };
@@ -435,9 +411,9 @@ function openExpanded() {
       lastCurTimeText = t;
       els.curTime.textContent = t;
     }
-    if (!seeking) {
+    if (!playerControls.isSeeking()) {
       els.seek.value = String(Math.round(pct * 10));
-      updateSeekFill(pct);
+      playerControls.updateSeekFill(pct);
     }
   }
   syncVizState();
@@ -638,7 +614,7 @@ function syncCurrentHighlight(vid) {
 }
 function optimisticPlay(item) {
   if (!item || !item.id) return;
-  clearABLoop();
+  playerControls.clearABLoop();
   currentVideoId = item.id;
   pendingOptimisticId = item.id;
   pendingOptimisticAt = Date.now();
@@ -650,7 +626,7 @@ function optimisticPlay(item) {
   if (artistText) { els.miniArtist.textContent = artistText; els.artist.textContent = artistText; }
   els.album.textContent = item.album || '';
   els.seek.value = 0;
-  updateSeekFill(0);
+  playerControls.updateSeekFill(0);
   els.curTime.textContent = '0:00';
   lastCurTimeText = '0:00';
   setMiniSeekPct(0);
@@ -782,9 +758,9 @@ function openContextMenu(item, anchor, pos) {
       });
     }
     add('ダウンロード', async () => {
-      setDownloadStatus('ダウンロード中…');
+      playerControls.setDownloadStatus('ダウンロード中…');
       const res = await window.lunar.downloadTrack(item.id).catch((err) => ({ ok: false, error: err.message }));
-      setDownloadStatus(res.ok ? `保存しました: ${res.dir}` : `ダウンロード失敗: ${res.error || ''}`, { autoClear: res.ok });
+      playerControls.setDownloadStatus(res.ok ? `保存しました: ${res.dir}` : `ダウンロード失敗: ${res.error || ''}`, { autoClear: res.ok });
       showToast({
         title: res.ok ? 'ダウンロード完了' : 'ダウンロード失敗',
         artist: res.ok ? item.title : (res.error || item.title),
@@ -807,8 +783,8 @@ function openContextMenu(item, anchor, pos) {
       : item.kind === 'playlist'
         ? `https://music.youtube.com/playlist?list=${item.id}`
         : `https://music.youtube.com/channel/${item.id}`;
-    const copied = await copyTextToClipboard(url);
-    setDownloadStatus(copied ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: copied });
+    const copied = await playerControls.copyTextToClipboard(url);
+    playerControls.setDownloadStatus(copied ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: copied });
   });
   const mh = menu.offsetHeight || 240;
   if (pos) {
@@ -1237,74 +1213,6 @@ window.addEventListener('keydown', (e) => {
   }
   if (keySettingsRenderRows) keySettingsRenderRows();
 }, true);
-function openPitchModal() {
-  openModal('音程（キー変更）');
-  const status = modalStatus(els.modalBody, '');
-  const readout = document.createElement('div');
-  readout.className = 'pitch-readout';
-  els.modalBody.appendChild(readout);
-  const renderReadout = () => {
-    readout.textContent = pitchSemitones === 0 ? '±0（原曲）' : `${fmtSemis(pitchSemitones)}半音`;
-  };
-  renderReadout();
-  const slider = document.createElement('input');
-  slider.type = 'range';
-  slider.min = '-12';
-  slider.max = '12';
-  slider.step = '1';
-  slider.value = String(pitchSemitones);
-  slider.className = 'pitch-slider';
-  slider.setAttribute('aria-label', '音程（半音）');
-  slider.addEventListener('input', () => {
-    pitchSemitones = Math.round(parseFloat(slider.value));
-    renderReadout();
-    refreshPitchBtn();
-  });
-  slider.addEventListener('change', () => {
-    setPitchSemitones(parseFloat(slider.value));
-    renderReadout();
-    status.textContent = pitchSemitones === 0 ? '原曲に戻しました' : `音程を ${fmtSemis(pitchSemitones)}半音に設定しました`;
-  });
-  fieldRow(els.modalBody, '音程（半音）', slider);
-  const presets = document.createElement('div');
-  presets.className = 'pitch-presets';
-  for (const v of [-2, -1, 0, 1, 2]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip';
-    b.textContent = v === 0 ? '原曲' : fmtSemis(v);
-    b.addEventListener('click', () => {
-      slider.value = String(v);
-      setPitchSemitones(v);
-      renderReadout();
-      status.textContent = v === 0 ? '原曲に戻しました' : `音程を ${fmtSemis(v)}半音に設定しました`;
-    });
-    presets.appendChild(b);
-  }
-  els.modalBody.appendChild(presets);
-  const formantRow = document.createElement('label');
-  formantRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;margin:12px 0 6px;font-size:13px;color:var(--fg);cursor:pointer;';
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.checked = Boolean(currentSettings && currentSettings.pitchPreserveFormant);
-  cb.style.accentColor = 'var(--accent)';
-  const cbLabel = document.createElement('span');
-  cbLabel.textContent = '声質を保つ（フォルマント補正）';
-  cb.addEventListener('change', () => {
-    const enabled = cb.checked;
-    mergeSettings({ pitchPreserveFormant: enabled });
-    window.lunar.setSettings({ pitchPreserveFormant: enabled }).then((st) => { mergeSettings(st); }).catch(() => {});
-    status.textContent = enabled ? 'フォルマント補正を有効にしました' : 'フォルマント補正を無効にしました';
-  });
-  formantRow.append(cb, cbLabel);
-  els.modalBody.appendChild(formantRow);
-  const note = document.createElement('p');
-  note.className = 'modal-status';
-  note.textContent = '音質を保ちながらリアルタイムでキーを変更します。ボーカルの声質変化を抑えたい場合はフォルマント補正をオンにしてください。';
-  els.modalBody.appendChild(note);
-  const actions = actionRow(els.modalBody);
-  modalButton(actions, '閉じる', 'primary', () => closeModal());
-}
 els.pageManageBtn.addEventListener('click', () => openPlaylistManageModal());
 els.pageSaveBtn.addEventListener('click', () => {
   if (currentNav && currentNav.kind === 'playlist') {
@@ -2316,15 +2224,13 @@ const lyricsPanel = createLyricsPanel({
     durationSec: currentDurationSec,
     currentTimeSec,
     duration,
-    abLoop,
+    abLoop: playerControls.getABLoop(),
     reduceMotion: reduceMotionSetting
   }),
   onSeekFromLyrics: (target) => {
     currentTimeSec = target;
     lastStateAt = Date.now();
-    if (abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
-      clearABLoop('シークしたためA-Bリピートを解除しました');
-    }
+    playerControls.checkABLoopOnSeek(target);
     window.lunar.seek(target);
   }
 });
@@ -2344,6 +2250,33 @@ const queuePanel = createQueuePanel({
   renderSkeletons
 });
 queuePanel.bindEvents();
+
+const playerControls = createPlayerControls({
+  els,
+  prevBtnEl: $('prevBtn'),
+  nextBtnEl: $('nextBtn'),
+  openModal,
+  closeModal,
+  modalStatus,
+  fieldRow,
+  actionRow,
+  modalButton,
+  getCurrentSettings: () => currentSettings,
+  mergeSettings,
+  getCurrentVideoId: () => currentVideoId,
+  getCurrentTitleText: () => currentTitleText,
+  getCurrentArtwork: () => currentArtwork,
+  getDuration: () => duration,
+  getCurrentTimeSec: () => currentTimeSec,
+  setCurrentTimeSec: (v) => { currentTimeSec = v; },
+  setLastStateAt: (v) => { lastStateAt = v; },
+  optimisticPlay,
+  cycleRepeatOptimistic,
+  showToast,
+  getPanelType: () => panelType,
+  getQueuePanel: () => queuePanel
+});
+playerControls.bindEvents();
 
 let lastToastId = '';
 let pendingToast = null;
@@ -2376,7 +2309,7 @@ window.lunar.onState((s) => {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
     lyricsPanel.resetTrack();
-    if (abLoop) clearABLoop();
+    if (playerControls.getABLoop()) playerControls.clearABLoop();
     if (panelType === 'queue') {
       queuePanel.requestScrollToCurrent();
       queuePanel.renderContent();
@@ -2494,9 +2427,9 @@ window.lunar.onState((s) => {
         lastCurTimeText = t;
         els.curTime.textContent = t;
       }
-      if (!seeking) {
+      if (!playerControls.isSeeking()) {
         els.seek.value = String(Math.round(pct * 10));
-        updateSeekFill(pct);
+        playerControls.updateSeekFill(pct);
       }
     } else {
       setMiniSeekPct(pct);
@@ -2517,7 +2450,7 @@ function estimatedPositionSec() {
   return duration ? Math.min(duration, est) : est;
 }
 setInterval(() => {
-  if (document.hidden || !isPlayingState || !duration || seeking) return;
+  if (document.hidden || !isPlayingState || !duration || playerControls.isSeeking()) return;
   const est = estimatedPositionSec();
   const pct = (est / duration) * 100;
   if (document.body.classList.contains('expanded')) {
@@ -2527,7 +2460,7 @@ setInterval(() => {
       els.curTime.textContent = t;
     }
     els.seek.value = String(Math.round(pct * 10));
-    updateSeekFill(pct);
+    playerControls.updateSeekFill(pct);
   } else {
     setMiniSeekPct(pct);
   }
@@ -2548,7 +2481,7 @@ function applyAllSettings(st) {
   applyUnofficialNote(st.showUnofficialNote !== false);
   applyAmbientClock(st.showAmbientClock !== false);
   applyKeyBindings(st.keyBindings);
-  applyPitchSettings(st);
+  playerControls.applyPitchSettings(st);
   applyMoonPhase(st.showMoonPhase === true);
   sidebarPlaylistsCollapsed = st.sidebarPlaylistsCollapsed === true;
   applySidebarCollapse();
@@ -2610,27 +2543,6 @@ document.getElementById('sidebarPlaylistsToggle')?.addEventListener('click', (e)
 });
 
 /* ---------------- controls ---------------- */
-async function playNextAction() {
-  const r = await window.lunar.next().catch(() => null);
-  if (r && r.custom && r.item) {
-    optimisticPlay(r.item);
-    queuePanel.requestScrollToCurrent();
-    if (panelType === 'queue') queuePanel.renderContent();
-  }
-}
-
-function optimisticToggle() {
-  document.body.classList.toggle('playing');
-  window.lunar.toggle();
-}
-els.playBtn.addEventListener('click', () => optimisticToggle());
-els.miniPlay.addEventListener('click', (e) => { e.stopPropagation(); optimisticToggle(); });
-async function prevAction() {
-  const r = await window.lunar.prev().catch(() => null);
-  if (r && r.custom && r.item) optimisticPlay(r.item);
-}
-els.miniPrev.addEventListener('click', (e) => { e.stopPropagation(); prevAction(); });
-els.miniNext.addEventListener('click', (e) => { e.stopPropagation(); playNextAction(); });
 els.miniMain.addEventListener('click', () => {
   if (document.body.classList.contains('mini-mode')) { window.lunar.miniMode(); return; }
   goPlayer();
@@ -2642,20 +2554,9 @@ els.miniPlayer.addEventListener('click', (e) => {
   goPlayer();
 });
 els.playerClose.addEventListener('click', () => closeExpanded());
-els.likeBtn.addEventListener('click', () => window.lunar.like());
 els.trackToast.addEventListener('click', () => {
   els.trackToast.hidden = true;
   if (!document.body.classList.contains('expanded')) openExpanded();
-});
-const SPEEDS = [1, 1.25, 1.5, 2, 0.5];
-els.speedBtn.addEventListener('click', () => {
-  const cur = (currentSettings && currentSettings.playbackRate) || 1;
-  const curIdx = SPEEDS.findIndex((v) => Math.abs(v - cur) < 0.001);
-  const next = SPEEDS[(curIdx + 1) % SPEEDS.length];
-  window.lunar.setSpeed(next);
-  els.speedBtn.textContent = fmtSpeed(next);
-  if (currentSettings) currentSettings.playbackRate = next;
-  window.lunar.setSettings({ playbackRate: next }).then((st) => { mergeSettings(st); }).catch(() => {});
 });
 els.winMin.addEventListener('click', () => window.lunar.minimize());
 els.winMax.addEventListener('click', () => window.lunar.toggleMaximize());
@@ -2709,7 +2610,7 @@ window.addEventListener('keydown', (e) => {
   e.stopPropagation();
   switch (action.id) {
     case 'toggle':
-      optimisticToggle();
+      playerControls.optimisticToggle();
       break;
     case 'seekBack': {
       const nextPos = Math.max(0, estimatedPositionSec() - 5);
@@ -2723,20 +2624,18 @@ window.addEventListener('keydown', (e) => {
       const nextPos = duration ? Math.min(duration, rawNext) : rawNext;
       currentTimeSec = nextPos;
       lastStateAt = Date.now();
-      if (abLoop && abLoop.b != null && (nextPos < abLoop.a || nextPos > abLoop.b)) {
-        clearABLoop('シークしたためA-Bリピートを解除しました');
-      }
+      playerControls.checkABLoopOnSeek(nextPos);
       window.lunar.seek(nextPos);
       break;
     }
     case 'mute': window.lunar.mute(); break;
-    case 'next': playNextAction(); break;
-    case 'prev': prevAction(); break;
+    case 'next': playerControls.playNextAction(); break;
+    case 'prev': playerControls.prevAction(); break;
     case 'queue': queuePanel.open(); break;
     case 'expanded': toggleExpanded(); break;
     case 'theater': toggleTheater(); break;
-    case 'abLoop': onABLoopClicked(); break;
-    case 'share': copyCurrentLink(); break;
+    case 'abLoop': playerControls.onABLoopClicked(); break;
+    case 'share': playerControls.copyCurrentLink(); break;
     case 'search': els.searchInput.focus(); els.searchInput.select(); break;
     case 'shortcuts': openShortcutsModal(); break;
   }
@@ -2755,7 +2654,6 @@ els.artist.addEventListener('click', async () => {
 els.album.addEventListener('click', () => {
   if (currentAlbumId) openItem({ kind: 'album', id: currentAlbumId });
 });
-els.barLike.addEventListener('click', () => window.lunar.like());
 els.playerAddBtn.addEventListener('click', () => {
   if (!currentVideoId) return;
   openPlaylistPicker({
@@ -2784,107 +2682,8 @@ window.lunar.onNextUp((info) => {
   els.nextUp.hidden = false;
   requestAnimationFrame(() => els.nextUp.classList.add('show'));
 });
-let sleepTimerState = null;
-function refreshSleepBtn() {
-  const b = els.sleepBtn;
-  if (!b) return;
-  const label = els.sleepBtnLabel;
-  if (!sleepTimerState) {
-    if (label) { label.textContent = ''; label.hidden = true; }
-    b.classList.remove('on');
-    b.title = 'スリープタイマー';
-    return;
-  }
-  b.classList.add('on');
-  if (sleepTimerState.mode === 'trackEnd') {
-    if (label) { label.textContent = '曲の終わりまで'; label.hidden = false; }
-    b.title = 'スリープタイマー（曲の終わりまで）';
-  } else {
-    const s = Math.max(0, Math.ceil((sleepTimerState.deadline - Date.now()) / 1000));
-    const text = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    if (label) { label.textContent = text; label.hidden = false; }
-    b.title = `スリープタイマー（あと ${text}）`;
-  }
-}
-setInterval(() => {
-  if (sleepTimerState && sleepTimerState.mode === 'minutes') refreshSleepBtn();
-}, 500);
-window.lunar.onSleepTimer((s) => {
-  sleepTimerState = s || null;
-  refreshSleepBtn();
-});
-els.sleepBtn.addEventListener('click', () => {
-  openModal('スリープタイマー');
-  const body = els.modalBody;
-  const mkRow = (label, fn) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'playlist-picker-row';
-    const name = document.createElement('span');
-    name.textContent = label;
-    row.appendChild(name);
-    row.addEventListener('click', async () => {
-      sleepTimerState = await fn();
-      refreshSleepBtn();
-      closeModal();
-    });
-    body.appendChild(row);
-  };
-  for (const mins of [15, 30, 45, 60, 90]) {
-    mkRow(`${mins}分`, () => window.lunar.setSleepTimerMinutes(mins));
-  }
-  mkRow('この曲の終わりまで', () => window.lunar.setSleepTimerTrackEnd());
-  const actions = actionRow(body);
-  if (sleepTimerState) {
-    modalButton(actions, 'タイマーを解除', 'danger', async () => {
-      sleepTimerState = await window.lunar.clearSleepTimer();
-      refreshSleepBtn();
-      closeModal();
-    });
-  }
-  modalButton(actions, '閉じる', '', () => closeModal());
-});
-els.barShuffle.addEventListener('click', () => window.lunar.shuffle());
-els.barRepeat.addEventListener('click', () => cycleRepeatOptimistic());
 els.barQueue.addEventListener('click', () => els.queueBtn.click());
 els.barLyrics.addEventListener('click', () => els.lyricsBtn.click());
-els.barVolume.addEventListener('input', () => {
-  els.volume.value = els.barVolume.value;
-  window.lunar.volume(els.barVolume.value / 100);
-});
-function barSeekToClientX(x, checkABLoop = false) {
-  if (!duration) return;
-  const r = els.barSeek.getBoundingClientRect();
-  const pct = Math.max(0, Math.min(1, (x - r.left) / r.width));
-  const target = pct * duration;
-  if (checkABLoop && abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
-    clearABLoop('シークしたためA-Bリピートを解除しました');
-  }
-  window.lunar.seek(target);
-}
-let barSeeking = false;
-let barSeekLast = 0;
-els.barSeek.addEventListener('pointerdown', (e) => {
-  if (!duration) return;
-  barSeeking = true;
-  try { els.barSeek.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-  barSeekToClientX(e.clientX);
-  barSeekLast = Date.now();
-});
-els.barSeek.addEventListener('pointermove', (e) => {
-  if (!barSeeking) return;
-  const now = Date.now();
-  if (now - barSeekLast < 120) return;
-  barSeekLast = now;
-  barSeekToClientX(e.clientX);
-});
-const endBarSeek = (e) => {
-  if (!barSeeking) return;
-  barSeeking = false;
-  barSeekToClientX(e.clientX, true);
-};
-els.barSeek.addEventListener('pointerup', endBarSeek);
-els.barSeek.addEventListener('pointercancel', endBarSeek);
 els.searchNavBtn.addEventListener('click', () => {
   if (lastQuery && currentView !== 'search') {
     pushCurrentNav();
@@ -2893,50 +2692,6 @@ els.searchNavBtn.addEventListener('click', () => {
     doSearch(lastQuery, currentFilter);
   }
   els.searchInput.focus();
-});
-$('nextBtn').addEventListener('click', () => playNextAction());
-$('prevBtn').addEventListener('click', () => prevAction());
-els.shuffleBtn.addEventListener('click', () => window.lunar.shuffle());
-els.repeatBtn.addEventListener('click', () => cycleRepeatOptimistic());
-els.volume.addEventListener('input', () => {
-  els.barVolume.value = els.volume.value;
-  window.lunar.volume(els.volume.value / 100);
-});
-document.querySelectorAll('.volume svg.icon').forEach((icon) => {
-  icon.setAttribute('title', 'ミュート切替');
-  icon.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    window.lunar.mute();
-  });
-});
-function bindVolumeWheel(el) {
-  if (!el) return;
-  el.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const step = e.deltaY < 0 ? 2 : -2;
-    el.value = Math.max(0, Math.min(100, Number(el.value) + step));
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, { passive: false });
-}
-bindVolumeWheel(els.volume);
-bindVolumeWheel(els.barVolume);
-els.seek.addEventListener('pointerdown', () => { seeking = true; });
-els.seek.addEventListener('pointerup', () => { seeking = false; });
-els.seek.addEventListener('pointercancel', () => { seeking = false; });
-window.addEventListener('pointerup', () => { if (seeking) seeking = false; });
-els.seek.addEventListener('input', () => {
-  const pct = els.seek.value / 10;
-  els.curTime.textContent = fmt((pct / 100) * duration);
-  updateSeekFill(pct);
-});
-els.seek.addEventListener('change', () => {
-  const target = (els.seek.value / 1000) * duration;
-  if (abLoop && abLoop.b != null && (target < abLoop.a || target > abLoop.b)) {
-    clearABLoop('シークしたためA-Bリピートを解除しました');
-  }
-  window.lunar.seek(target);
-  seeking = false;
 });
 els.modeBtn.addEventListener('click', () => {
   window.lunar.setMode(mode === 'browse' ? 'player' : 'browse');
@@ -2952,144 +2707,9 @@ els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
 }, { kind: 'settings' }));
 els.queueBtn.addEventListener('click', () => queuePanel.open());
 els.theaterBtn.addEventListener('click', () => toggleTheater());
-els.shareBtn.addEventListener('click', () => {
-  togglePlayerMoreMenu(false);
-  copyCurrentLink();
-});
-els.abLoopBtn.addEventListener('click', () => onABLoopClicked());
-els.pitchBtn.addEventListener('click', () => openPitchModal());
 els.lyricsBtn.addEventListener('click', () => lyricsPanel.open());
 els.sidePanelClose.addEventListener('click', closeSidePanel);
 els.sidePanelBody.addEventListener('wheel', () => lyricsPanel.markManualScroll(), { passive: true });
-
-let pitchSemitones = 0;
-function refreshPitchBtn() {
-  const b = els.pitchBtn;
-  const label = els.pitchBtnLabel;
-  if (!b) return;
-  b.classList.toggle('on', pitchSemitones !== 0);
-  if (label) {
-    label.textContent = pitchSemitones !== 0 ? fmtSemis(pitchSemitones) : '';
-    label.hidden = pitchSemitones === 0;
-  }
-  b.title = pitchSemitones !== 0 ? `音程（キー変更）: ${fmtSemis(pitchSemitones)}半音` : '音程（キー変更）';
-}
-function applyPitchSettings(st) {
-  pitchSemitones = st && isFinite(Number(st.pitchSemitones)) ? Math.round(Number(st.pitchSemitones)) : 0;
-  refreshPitchBtn();
-}
-function setPitchSemitones(v) {
-  const val = Math.max(-12, Math.min(12, Math.round(Number(v) || 0)));
-  pitchSemitones = val;
-  if (currentSettings) currentSettings.pitchSemitones = val;
-  window.lunar.setPitch(val).catch(() => {});
-  refreshPitchBtn();
-  return val;
-}
-async function copyTextToClipboard(text) {
-  try { await navigator.clipboard.writeText(text); return true; }
-  catch {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return ok;
-    } catch { return false; }
-  }
-}
-async function copyCurrentLink() {
-  if (!currentVideoId) { setDownloadStatus('曲を選んでください'); return; }
-  const url = `https://music.youtube.com/watch?v=${currentVideoId}`;
-  const ok = await copyTextToClipboard(url);
-  setDownloadStatus(ok ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: ok });
-  if (ok) showToast({ title: 'リンクをコピーしました', artist: currentTitleText || '', artwork: currentArtwork || '' });
-}
-function refreshABBtn() {
-  const b = els.abLoopBtn;
-  const label = els.abLoopLabel;
-  if (!b) return;
-  if (!abLoop) {
-    if (label) { label.textContent = ''; label.hidden = true; }
-    b.classList.remove('on');
-    b.title = 'A-Bリピート';
-    return;
-  }
-  b.classList.add('on');
-  if (abLoop.b == null) {
-    if (label) { label.textContent = `A ${fmt(abLoop.a)}`; label.hidden = false; }
-    b.title = `A-Bリピート: A=${fmt(abLoop.a)}（もう一度押してBを設定）`;
-  } else {
-    if (label) { label.textContent = `${fmt(abLoop.a)}–${fmt(abLoop.b)}`; label.hidden = false; }
-    b.title = `A-Bリピート: ${fmt(abLoop.a)}–${fmt(abLoop.b)}（クリックで解除）`;
-  }
-}
-function clearABLoop(reason) {
-  if (!abLoop) return;
-  abLoop = null;
-  window.lunar.setABLoop(null).catch(() => {});
-  refreshABBtn();
-  updateSeekFill(duration > 0 ? (currentTimeSec / duration) * 100 : 0);
-  if (reason) setDownloadStatus(reason, { autoClear: true });
-}
-function onABLoopClicked() {
-  if (!currentVideoId) { setDownloadStatus('曲を選んでください'); return; }
-  const now = currentTimeSec || 0;
-  if (!abLoop) {
-    abLoop = { a: now, b: null };
-    refreshABBtn();
-    updateSeekFill(duration > 0 ? (now / duration) * 100 : 0);
-    setDownloadStatus(`Aを設定しました: ${fmt(now)}（もう一度押してBを設定）`, { autoClear: true });
-    return;
-  }
-  if (abLoop.b == null) {
-    if (now <= abLoop.a + 2) {
-      // Pressing again while still at (nearly) the A position cancels
-      // the pending A instead of setting a micro-loop B.
-      clearABLoop('A-Bリピートを解除しました');
-      return;
-    }
-    abLoop.b = now;
-    window.lunar.setABLoop({ a: abLoop.a, b: abLoop.b }).catch(() => {});
-    refreshABBtn();
-    updateSeekFill(duration > 0 ? (now / duration) * 100 : 0);
-    setDownloadStatus(`A-Bリピート: ${fmt(abLoop.a)}–${fmt(abLoop.b)}`, { autoClear: true });
-    return;
-  }
-  clearABLoop('A-Bリピートを解除しました');
-}
-let downloadStatusTimer = null;
-function setDownloadStatus(text, { autoClear = false } = {}) {
-  const st = els.downloadStatus;
-  if (!st) return;
-  if (downloadStatusTimer) { clearTimeout(downloadStatusTimer); downloadStatusTimer = null; }
-  st.textContent = text;
-  if (autoClear && text) {
-    downloadStatusTimer = setTimeout(() => {
-      downloadStatusTimer = null;
-      if (els.downloadStatus) els.downloadStatus.textContent = '';
-    }, 5000);
-  }
-}
-els.playerDownloadBtn.addEventListener('click', async () => {
-  togglePlayerMoreMenu(false);
-  if (!currentVideoId) {
-    setDownloadStatus('曲を選んでください');
-    return;
-  }
-  els.playerDownloadBtn.disabled = true;
-  setDownloadStatus('ダウンロードを開始しています…');
-  const res = await window.lunar.downloadCurrent().catch((err) => ({ ok: false, error: err.message }));
-  els.playerDownloadBtn.disabled = false;
-  setDownloadStatus(res.ok
-    ? `保存しました: ${res.dir}`
-    : `ダウンロード失敗: ${res.error || '不明なエラー'}`, { autoClear: res.ok });
-});
-window.lunar.onDownloadProgress((p) => {
-  if (p < 100) setDownloadStatus(`ダウンロード中… ${Math.round(p)}%`);
-});
 
 /* Optional deep link for testing: ?view=home|library. Default: home. */
 const startView = new URLSearchParams(location.search).get('view');
@@ -3143,41 +2763,4 @@ window.lunarDebug = {
 if (!/Win/.test(navigator.platform)) {
   const wc = document.querySelector('.win-controls');
   if (wc) wc.style.display = 'none';
-}
-
-function togglePlayerMoreMenu(forceOpen) {
-  if (!els.playerMoreMenu || !els.playerMoreBtn) return;
-  const open = typeof forceOpen === 'boolean' ? forceOpen : els.playerMoreMenu.hidden;
-  els.playerMoreMenu.hidden = !open;
-  els.playerMoreBtn.setAttribute('aria-expanded', String(open));
-}
-function syncPlayerMoreBadge() {
-  if (!els.playerMoreBtn) return;
-  const hasActive = (els.pitchBtn && els.pitchBtn.classList.contains('active'))
-    || (els.abLoopBtn && els.abLoopBtn.classList.contains('active'))
-    || (els.sleepBtn && els.sleepBtn.classList.contains('active'))
-    || (els.speedBtn && els.speedBtn.textContent.trim() !== '1.0x');
-  els.playerMoreBtn.classList.toggle('has-active', !!hasActive);
-}
-if (els.playerMoreBtn && els.playerMoreMenu) {
-  els.playerMoreBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    togglePlayerMoreMenu();
-  });
-  document.addEventListener('click', (e) => {
-    if (!els.playerMoreMenu.hidden && !els.playerMoreMenu.contains(e.target) && e.target !== els.playerMoreBtn) {
-      togglePlayerMoreMenu(false);
-    }
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.playerMoreMenu.hidden) togglePlayerMoreMenu(false);
-  });
-  new MutationObserver(syncPlayerMoreBadge).observe(els.playerMoreMenu, {
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['class'],
-    characterData: true,
-    childList: true
-  });
-  syncPlayerMoreBadge();
 }
