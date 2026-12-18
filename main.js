@@ -55,6 +55,7 @@ const { createYtmHistoryTracker } = require('./src/main/ytm-history');
 const { createDirectFallbackTracker } = require('./src/main/direct-fallback');
 const { createUpdater } = require('./src/main/updater');
 const { createSleepTimer } = require('./src/main/sleep-timer');
+const { createDownloadManager } = require('./src/main/download-manager');
 const {
   guestGetState,
   guestToggle,
@@ -179,6 +180,12 @@ const sleepTimerCtrl = createSleepTimer({
   pause: () => playerPause(),
   setVolume01: (v) => playerSetVolume01(v)
 });
+const downloadManager = createDownloadManager({
+  app,
+  loadSettings,
+  ytDlpPath,
+  sendProgress: (pct) => safeSend('download-progress', pct)
+});
 const apiServerCtrl = createApiServer({
   loadSettings,
   getLastState: () => lastState,
@@ -226,7 +233,6 @@ let pendingSince = 0;
 let pendingRetried = false;
 let restoringPlayback = false;
 let pollingStarted = false;
-let downloading = false;
 let testNavigated = false;
 let testSwitchDone = false;
 let lastDebugKey = '';
@@ -2584,58 +2590,12 @@ ipcMain.handle('get-library', async () => {
   }
 });
 
-let activeDownloadProc = null;
-async function downloadById(id) {
-  if (downloading) return { ok: false, error: 'download already in progress' };
-  if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
-    return { ok: false, error: 'invalid track id' };
-  }
-  downloading = true;
-  const outDir = loadSettings().downloadDir || path.join(app.getPath('music'), 'LunarMusic');
-  try { fs.mkdirSync(outDir, { recursive: true }); } catch {}
-  const template = path.join(outDir, '%(artist)s - %(title)s.%(ext)s');
-  const url = `https://music.youtube.com/watch?v=${id}`;
-  const args = [
-    '-x', '--audio-format', 'mp3', '--audio-quality', '0',
-    '--embed-metadata', '--embed-thumbnail', '--restrict-filenames',
-    '-o', template, url
-  ];
-  const ytDlpBin = ytDlpPath();
-  const ffmpegExe = path.join(path.dirname(ytDlpBin), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-  if (fs.existsSync(ffmpegExe)) args.unshift('--ffmpeg-location', path.dirname(ffmpegExe));
-  try {
-    await new Promise((resolve, reject) => {
-      const proc = spawn(ytDlpBin, args, { windowsHide: true });
-      activeDownloadProc = proc;
-      let tail = '';
-      const onData = (buf) => {
-        const text = buf.toString();
-        tail = (tail + text).slice(-4000);
-        const m = text.match(/(\d+(?:\.\d+)?)%/);
-        if (m) safeSend('download-progress', Number(m[1]));
-      };
-      proc.stdout.on('data', onData);
-      proc.stderr.on('data', onData);
-      proc.on('error', (err) => { activeDownloadProc = null; reject(err); });
-      proc.on('close', (code) => {
-        activeDownloadProc = null;
-        code === 0 ? resolve() : reject(new Error(tail.trim().split('\n').pop() || `yt-dlp exited ${code}`));
-      });
-    });
-    safeSend('download-progress', 100);
-    return { ok: true, dir: outDir };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  } finally {
-    downloading = false;
-  }
-}
 ipcMain.handle('download-current', async () => {
   const id = lastState && lastState.videoId;
   if (!id) return { ok: false, error: 'no track is playing yet (open a track first)' };
-  return downloadById(id);
+  return downloadManager.downloadById(id);
 });
-ipcMain.handle('download-track', (_e, id) => downloadById(String(id || '')));
+ipcMain.handle('download-track', (_e, id) => downloadManager.downloadById(String(id || '')));
 ipcMain.handle('search-suggestions', (_e, query) => withYt(async (yt) => {
   const q = String(query || '').trim();
   if (!q) return { suggestions: [], rich: [] };
@@ -2762,7 +2722,7 @@ app.on('will-quit', () => {
   if (vizSampleTimer) { clearTimeout(vizSampleTimer); vizSampleTimer = null; }
   sleepTimerCtrl.clearFade();
   clearMpvFade();
-  if (activeDownloadProc) { try { activeDownloadProc.kill(); } catch {} activeDownloadProc = null; }
+  downloadManager.kill();
   if (mpvProc) {
     try { mpvSend(['quit']); } catch {}
     try { mpvProc.kill(); } catch {}
