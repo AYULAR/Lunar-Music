@@ -28,6 +28,7 @@ const els = {
   nextUp: $('nextUp'), nextUpThumb: $('nextUpThumb'), nextUpTitle: $('nextUpTitle'), nextUpArtist: $('nextUpArtist'),
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
   shareBtn: $('shareBtn'), abLoopBtn: $('abLoopBtn'), abLoopLabel: $('abLoopLabel'), pitchBtn: $('pitchBtn'), pitchBtnLabel: $('pitchBtnLabel'),
+  playerMoreBtn: $('playerMoreBtn'), playerMoreMenu: $('playerMoreMenu'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
   engineNotice: $('engineNotice'), engineNoticeTitle: $('engineNoticeTitle'), engineNoticeReason: $('engineNoticeReason'), engineNoticeAction: $('engineNoticeAction'), engineNoticeClose: $('engineNoticeClose'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
@@ -3435,7 +3436,10 @@ els.settingsBtn.addEventListener('click', () => openPage('設定', async () => {
 }, { kind: 'settings' }));
 els.queueBtn.addEventListener('click', () => openQueuePanel());
 els.theaterBtn.addEventListener('click', () => toggleTheater());
-els.shareBtn.addEventListener('click', () => copyCurrentLink());
+els.shareBtn.addEventListener('click', () => {
+  togglePlayerMoreMenu(false);
+  copyCurrentLink();
+});
 els.abLoopBtn.addEventListener('click', () => onABLoopClicked());
 els.pitchBtn.addEventListener('click', () => openPitchModal());
 els.lyricsBtn.addEventListener('click', () => openLyricsPanel());
@@ -3554,6 +3558,7 @@ function setDownloadStatus(text, { autoClear = false } = {}) {
   }
 }
 els.playerDownloadBtn.addEventListener('click', async () => {
+  togglePlayerMoreMenu(false);
   if (!currentVideoId) {
     setDownloadStatus('曲を選んでください');
     return;
@@ -3622,4 +3627,41 @@ window.lunarDebug = {
 if (!/Win/.test(navigator.platform)) {
   const wc = document.querySelector('.win-controls');
   if (wc) wc.style.display = 'none';
+}
+
+function togglePlayerMoreMenu(forceOpen) {
+  if (!els.playerMoreMenu || !els.playerMoreBtn) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : els.playerMoreMenu.hidden;
+  els.playerMoreMenu.hidden = !open;
+  els.playerMoreBtn.setAttribute('aria-expanded', String(open));
+}
+function syncPlayerMoreBadge() {
+  if (!els.playerMoreBtn) return;
+  const hasActive = (els.pitchBtn && els.pitchBtn.classList.contains('active'))
+    || (els.abLoopBtn && els.abLoopBtn.classList.contains('active'))
+    || (els.sleepBtn && els.sleepBtn.classList.contains('active'))
+    || (els.speedBtn && els.speedBtn.textContent.trim() !== '1.0x');
+  els.playerMoreBtn.classList.toggle('has-active', !!hasActive);
+}
+if (els.playerMoreBtn && els.playerMoreMenu) {
+  els.playerMoreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePlayerMoreMenu();
+  });
+  document.addEventListener('click', (e) => {
+    if (!els.playerMoreMenu.hidden && !els.playerMoreMenu.contains(e.target) && e.target !== els.playerMoreBtn) {
+      togglePlayerMoreMenu(false);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !els.playerMoreMenu.hidden) togglePlayerMoreMenu(false);
+  });
+  new MutationObserver(syncPlayerMoreBadge).observe(els.playerMoreMenu, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class'],
+    characterData: true,
+    childList: true
+  });
+  syncPlayerMoreBadge();
 }
