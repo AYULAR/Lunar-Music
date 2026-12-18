@@ -1,6 +1,6 @@
 {
   "name": "lunar-music",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Lunar Music — unofficial, stylish YouTube Music desktop client (custom UI, official page plays in the background)",
   "main": "main.js",
   "bin": {
