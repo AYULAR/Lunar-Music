@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const http = require('node:http');
 
 function apiRepeatModeOf(state) {
@@ -21,6 +22,30 @@ function apiCorsHeaders(req) {
     return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
   }
   return {};
+}
+
+function isAllowedHostHeader(hostHeader, expectedPort) {
+  if (typeof hostHeader !== 'string') return false;
+  const h = hostHeader.trim().toLowerCase();
+  if (!h) return false;
+  const port = Number(expectedPort);
+  if (Number.isInteger(port) && port > 0) {
+    return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}`;
+  }
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(h);
+}
+
+function isAuthorizedApiRequest(req, expectedToken) {
+  const token = String(expectedToken || '').trim();
+  if (!token) return true;
+  const auth = req && req.headers && req.headers.authorization;
+  if (typeof auth !== 'string') return false;
+  const m = auth.match(/^Bearer\s+(.+)$/i);
+  if (!m) return false;
+  const a = Buffer.from(m[1].trim(), 'utf8');
+  const b = Buffer.from(token, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 /**
@@ -114,13 +139,24 @@ function createApiServer({
   }
 
   async function handleApiRequest(req, res) {
+    const expectedPort = apiBoundPort || apiStartingPort || (req.socket && req.socket.localPort) || 0;
+    if (!isAllowedHostHeader(req.headers && req.headers.host, expectedPort)) {
+      return apiJson(res, 403, { error: 'forbidden host' }, req);
+    }
     const method = req.method || 'GET';
     let pathname = '/';
     try { pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname.replace(/\/+$/, '') || '/'; } catch { /* keep / */ }
     if (method === 'OPTIONS') {
-      const headers = { ...apiCorsHeaders(req), 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+      const headers = { ...apiCorsHeaders(req), 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' };
       res.writeHead(204, headers);
       res.end();
+      return;
+    }
+    const st = loadSettings ? loadSettings() : {};
+    if (!isAuthorizedApiRequest(req, st && st.apiToken)) {
+      const headers = { ...apiCorsHeaders(req), 'Content-Type': 'application/json', 'WWW-Authenticate': 'Bearer' };
+      res.writeHead(401, headers);
+      res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
     }
     if (pathname === '/') {
@@ -293,9 +329,10 @@ function createApiServer({
       if (apiServer === srv) { apiServer = null; apiBoundPort = 0; apiStartingPort = 0; }
     });
     srv.listen(port, '127.0.0.1', () => {
-      apiBoundPort = port;
+      const addr = srv.address();
+      apiBoundPort = (addr && typeof addr === 'object' && addr.port) ? addr.port : port;
       apiStartingPort = 0;
-      console.log(`[lunar] api server listening on http://127.0.0.1:${port}/api/v1`);
+      console.log(`[lunar] api server listening on http://127.0.0.1:${apiBoundPort}/api/v1`);
     });
     apiServer = srv;
   }
@@ -312,7 +349,14 @@ function createApiServer({
     });
   }
 
-  return { start, stop, sync };
+  return { start, stop, sync, getBoundPort: () => apiBoundPort };
 }
 
-module.exports = { apiRepeatModeOf, apiVolumeTo01, apiCorsHeaders, createApiServer };
+module.exports = {
+  apiRepeatModeOf,
+  apiVolumeTo01,
+  apiCorsHeaders,
+  isAllowedHostHeader,
+  isAuthorizedApiRequest,
+  createApiServer
+};

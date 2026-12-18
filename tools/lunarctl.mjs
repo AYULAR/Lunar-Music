@@ -4,6 +4,7 @@
 // Enable "APIサーバー" in Lunar Music settings first.
 const args = process.argv.slice(2);
 let port = Number(process.env.LUNAR_API_PORT) || 26538;
+let token = String(process.env.LUNAR_API_TOKEN || '').trim();
 const rest = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--port' && args[i + 1]) {
@@ -14,6 +15,14 @@ for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--port=')) {
     const p = Number(args[i].slice('--port='.length));
     if (Number.isInteger(p) && p >= 1 && p <= 65535) port = p;
+    continue;
+  }
+  if (args[i] === '--token' && args[i + 1]) {
+    token = String(args[++i]).trim();
+    continue;
+  }
+  if (args[i].startsWith('--token=')) {
+    token = args[i].slice('--token='.length).trim();
     continue;
   }
   rest.push(args[i]);
@@ -45,14 +54,17 @@ const USAGE = `lunarctl — Lunar Music コマンドライン操作
   play <ワード>           検索して1曲目を再生
   open                    アプリウィンドウを前面に表示
 
-環境変数 LUNAR_API_PORT でもポートを指定できます (既定 26538)。`;
+環境変数 LUNAR_API_PORT / LUNAR_API_TOKEN でも指定できます (既定 26538 / 認証なし)。`;
 
 async function api(pathname, { method = 'GET', body } = {}) {
   let res;
   try {
+    const headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = `Bearer ${token}`;
     res = await fetch(BASE + pathname, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(10000)
     });

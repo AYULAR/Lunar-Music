@@ -287,6 +287,17 @@ export function renderSettingsPage(deps) {
   apiPortSel.value = String(st.apiPort || 26538);
   apiPortSel.addEventListener('change', () => { st.apiPort = Number(apiPortSel.value); saveSettingsPatch({ apiPort: st.apiPort }); });
   apiPortRow.appendChild(apiPortSel);
+  const apiTokenRow = row(general, 'APIトークン（任意）');
+  const apiTokenInp = document.createElement('input');
+  apiTokenInp.type = 'password';
+  apiTokenInp.className = 'settings-select';
+  apiTokenInp.placeholder = '空欄で認証なし（Pear互換）';
+  apiTokenInp.value = st.apiToken || '';
+  apiTokenInp.addEventListener('change', () => {
+    st.apiToken = apiTokenInp.value.trim();
+    saveSettingsPatch({ apiToken: st.apiToken });
+  });
+  apiTokenRow.appendChild(apiTokenInp);
   const shortcutsRow = row(general, 'キーボードショートカット');
   const shortcutsBtn = document.createElement('button');
   shortcutsBtn.type = 'button';

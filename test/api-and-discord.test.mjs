@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { apiVolumeTo01, apiCorsHeaders } = require('../src/main/api-server.js');
+const {
+  apiVolumeTo01,
+  apiCorsHeaders,
+  isAllowedHostHeader,
+  isAuthorizedApiRequest,
+  createApiServer
+} = require('../src/main/api-server.js');
 const { discordFrame, discordStr, statusDisplayType, buildDiscordActivity, shouldPushDiscordActivity } = require('../src/main/discord.js');
 
 test('apiVolumeTo01 treats 1..100 as percentages and (0,1) as fractions', () => {
@@ -98,4 +105,95 @@ test('shouldPushDiscordActivity detects key changes and >= 3s seek drift while i
   assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 103), true);
   assert.equal(shouldPushDiscordActivity('a|false', 'a|false', 100, 97), true);
   assert.equal(shouldPushDiscordActivity('a|true', 'a|true', null, null), false);
+});
+
+test('isAllowedHostHeader rejects missing, spoofed, and wrong-port Host headers', () => {
+  assert.equal(isAllowedHostHeader('127.0.0.1:26538', 26538), true);
+  assert.equal(isAllowedHostHeader('localhost:26538', 26538), true);
+  assert.equal(isAllowedHostHeader('LOCALHOST:26538', 26538), true);
+  assert.equal(isAllowedHostHeader('[::1]:26538', 26538), true);
+
+  assert.equal(isAllowedHostHeader('evil.com:26538', 26538), false);
+  assert.equal(isAllowedHostHeader('127.0.0.1.evil.com:26538', 26538), false);
+  assert.equal(isAllowedHostHeader('127.0.0.1:9999', 26538), false);
+  assert.equal(isAllowedHostHeader('', 26538), false);
+  assert.equal(isAllowedHostHeader('   ', 26538), false);
+  assert.equal(isAllowedHostHeader(undefined, 26538), false);
+});
+
+test('isAuthorizedApiRequest allows unset tokens and enforces Bearer token when configured', () => {
+  assert.equal(isAuthorizedApiRequest({ headers: {} }, ''), true);
+  assert.equal(isAuthorizedApiRequest({ headers: {} }, '   '), true);
+
+  assert.equal(isAuthorizedApiRequest({ headers: {} }, 'secret-123'), false);
+  assert.equal(isAuthorizedApiRequest({ headers: { authorization: 'Basic c2VjcmV0' } }, 'secret-123'), false);
+  assert.equal(isAuthorizedApiRequest({ headers: { authorization: 'Bearer wrong' } }, 'secret-123'), false);
+  assert.equal(isAuthorizedApiRequest({ headers: { authorization: 'Bearer secret-123' } }, 'secret-123'), true);
+  assert.equal(isAuthorizedApiRequest({ headers: { authorization: 'bearer   secret-123' } }, 'secret-123'), true);
+});
+
+function rawLoopbackRequest(port, { method = 'GET', path = '/', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('createApiServer enforces Host validation and optional Bearer auth on loopback', async () => {
+  let apiToken = '';
+  const srv = createApiServer({
+    loadSettings: () => ({ apiToken }),
+    getLastState: () => null,
+    getWin: () => null,
+    queue: { getList: () => [], getIndex: () => -1 }
+  });
+  srv.start(0);
+  try {
+    let port = 0;
+    for (let i = 0; i < 50 && !port; i++) {
+      port = srv.getBoundPort();
+      if (!port) await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(port > 0, 'API server should bind to an ephemeral loopback port');
+
+    const okNoToken = await rawLoopbackRequest(port, { path: '/', headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(okNoToken.status, 200);
+
+    const badHost = await rawLoopbackRequest(port, { path: '/', headers: { Host: `evil.example:${port}` } });
+    assert.equal(badHost.status, 403);
+
+    apiToken = 'lunar-test-token';
+    const missingAuth = await rawLoopbackRequest(port, { path: '/', headers: { Host: `localhost:${port}` } });
+    assert.equal(missingAuth.status, 401);
+    assert.equal(missingAuth.headers['www-authenticate'], 'Bearer');
+
+    const wrongAuth = await rawLoopbackRequest(port, {
+      path: '/api/v1/state',
+      headers: { Host: `127.0.0.1:${port}`, Authorization: 'Bearer nope' }
+    });
+    assert.equal(wrongAuth.status, 401);
+
+    const validAuth = await rawLoopbackRequest(port, {
+      path: '/api/v1/state',
+      headers: { Host: `127.0.0.1:${port}`, Authorization: 'Bearer lunar-test-token' }
+    });
+    assert.equal(validAuth.status, 200);
+
+    const preflight = await rawLoopbackRequest(port, {
+      method: 'OPTIONS',
+      path: '/api/v1/state',
+      headers: { Host: `127.0.0.1:${port}`, Origin: 'http://127.0.0.1:5173' }
+    });
+    assert.equal(preflight.status, 204);
+    assert.match(String(preflight.headers['access-control-allow-headers'] || ''), /Authorization/i);
+  } finally {
+    await new Promise((resolve) => srv.stop(resolve));
+  }
 });
