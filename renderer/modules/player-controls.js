@@ -390,15 +390,6 @@ export function createPlayerControls(deps) {
     els.playerMoreBtn.setAttribute('aria-expanded', String(open));
   }
 
-  function syncPlayerMoreBadge() {
-    if (!els.playerMoreBtn) return;
-    const hasActive = (els.pitchBtn && els.pitchBtn.classList.contains('on'))
-      || (els.abLoopBtn && els.abLoopBtn.classList.contains('on'))
-      || (els.sleepBtn && els.sleepBtn.classList.contains('on'))
-      || (els.speedBtn && els.speedBtn.textContent.trim() !== '1.0x');
-    els.playerMoreBtn.classList.toggle('has-active', !!hasActive);
-  }
-
   function bindEvents() {
     els.playBtn.addEventListener('click', () => optimisticToggle());
     els.miniPlay.addEventListener('click', (e) => { e.stopPropagation(); optimisticToggle(); });
@@ -533,14 +524,6 @@ export function createPlayerControls(deps) {
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && !els.playerMoreMenu.hidden) togglePlayerMoreMenu(false);
       });
-      new MutationObserver(syncPlayerMoreBadge).observe(els.playerMoreMenu, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class'],
-        characterData: true,
-        childList: true
-      });
-      syncPlayerMoreBadge();
     }
   }
 

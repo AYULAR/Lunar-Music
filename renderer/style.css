@@ -367,13 +367,6 @@ body.light .download-status { color: #1e7a3c; }
 
 .view-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 .view-actions-more { position: relative; }
-#playerMoreBtn { position: relative; }
-#playerMoreBtn.has-active::after {
-  content: ''; position: absolute; top: 6px; right: 7px;
-  width: 7px; height: 7px; border-radius: 50%;
-  background: rgb(var(--accent-rgb));
-  box-shadow: 0 0 0 2px rgba(16, 14, 24, .65);
-}
 .player-more-menu {
   position: absolute; bottom: calc(100% + 10px); right: 0; z-index: 40;
   display: grid; grid-template-columns: repeat(3, auto); gap: 8px; padding: 10px;
@@ -1371,7 +1364,6 @@ body.light .lyrics-btn:hover { background: rgba(var(--accent-rgb), .2); }
 body.light .track-toast,
 body.light .engine-notice,
 body.light .player-more-menu { background: rgba(255,255,255,.92); }
-body.light #playerMoreBtn.has-active::after { box-shadow: 0 0 0 2px rgba(255, 255, 255, .85); }
 body.light .settings-select,
 body.light .modal-field input[type="text"],
 body.light .modal-field textarea,
