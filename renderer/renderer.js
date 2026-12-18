@@ -29,6 +29,7 @@ const els = {
   queueBtn: $('queueBtn'), lyricsBtn: $('lyricsBtn'), theaterBtn: $('theaterBtn'), speedBtn: $('speedBtn'),
   shareBtn: $('shareBtn'), abLoopBtn: $('abLoopBtn'), abLoopLabel: $('abLoopLabel'), pitchBtn: $('pitchBtn'), pitchBtnLabel: $('pitchBtnLabel'),
   trackToast: $('trackToast'), toastArt: $('toastArt'), toastTitle: $('toastTitle'), toastArtist: $('toastArtist'),
+  engineNotice: $('engineNotice'), engineNoticeTitle: $('engineNoticeTitle'), engineNoticeReason: $('engineNoticeReason'), engineNoticeAction: $('engineNoticeAction'), engineNoticeClose: $('engineNoticeClose'),
   winMin: $('winMin'), winMax: $('winMax'), winClose: $('winClose'),
   playerView: $('playerView'), playerDetails: $('playerDetails'),
   searchView: $('searchView'), searchList: $('searchList'),
@@ -170,7 +171,7 @@ window.lunar.onVisualizer((lv) => viz.setLevels(lv));
 const directPlayer = createDirectPlayer({
   onState: (s) => window.lunar.reportDirectState(s),
   onEnded: (videoId) => window.lunar.reportDirectEnded(videoId),
-  onError: (videoId, message) => window.lunar.reportDirectError({ videoId, message }),
+  onError: (videoId, message, streamId) => window.lunar.reportDirectError({ videoId, message, streamId }),
   onVizLevels: (lv) => viz.setLevels(lv),
   isVizWanted: () => document.body.classList.contains('viz-on') && document.body.classList.contains('expanded') && !document.hidden && !lowPowerSetting && !reduceMotionSetting,
   onSeekStream: (sec) => window.lunar.directSeekStream(sec)
@@ -184,6 +185,39 @@ window.lunar.onDirectStreamMeta((meta) => directPlayer.handleStreamMeta(meta));
 window.lunar.onDirectStreamChunk((streamId, chunk) => directPlayer.handleStreamChunk(streamId, chunk));
 window.lunar.onDirectStreamEnd((streamId) => directPlayer.handleStreamEnd(streamId));
 window.lunar.onDirectStreamError((streamId, msg) => directPlayer.handleStreamError(streamId, msg));
+let engineNoticeTimer = null;
+function hideEngineNotice() {
+  clearTimeout(engineNoticeTimer);
+  engineNoticeTimer = null;
+  if (els.engineNotice) els.engineNotice.hidden = true;
+}
+window.lunar.onDirectFallback((info) => {
+  if (!info || !els.engineNotice) return;
+  clearTimeout(engineNoticeTimer);
+  if (info.mode === 'auto') {
+    if (currentSettings) currentSettings.playbackEngine = 'guest';
+    els.engineNoticeTitle.textContent = 'Guest Engine に自動切替しました';
+    els.engineNoticeReason.textContent = info.reason || 'Direct Engine で再生エラーが続いたため、公式プレイヤーに切り替えました';
+    els.engineNoticeAction.hidden = true;
+    els.engineNotice.hidden = false;
+    engineNoticeTimer = setTimeout(hideEngineNotice, 10000);
+  } else {
+    els.engineNoticeTitle.textContent = 'Direct Engine で再生できませんでした';
+    els.engineNoticeReason.textContent = info.reason || 'ストリームの取得に失敗しました';
+    els.engineNoticeAction.hidden = false;
+    els.engineNotice.hidden = false;
+  }
+});
+if (els.engineNoticeAction) {
+  els.engineNoticeAction.addEventListener('click', async () => {
+    hideEngineNotice();
+    await window.lunar.switchToGuestFallback().catch(() => null);
+    if (currentSettings) currentSettings.playbackEngine = 'guest';
+  });
+}
+if (els.engineNoticeClose) {
+  els.engineNoticeClose.addEventListener('click', hideEngineNotice);
+}
 
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;

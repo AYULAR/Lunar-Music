@@ -263,6 +263,7 @@ export function renderSettingsPage(deps) {
   engineNote.className = 'modal-status';
   engineNote.textContent = 'ゲストエンジン（推奨）：公式ページで再生するため安定性が高く、MV表示を含む全機能が使えます。ダイレクトエンジン：公式ページを起動せず超軽量で、EQ・音量均一化・無音スキップ・音程（フォルマント維持）・ビジュアライザーが全OSで動作します（MV表示のみ非対応）。mpvエンジン：外部mpvで再生する軽量モード（ビジュアライザー非対応）。';
   general.appendChild(engineNote);
+  toggle(general, 'Direct Engine 失敗時に Guest Engine へ自動切替', st.directAutoFallback !== false, (v) => { st.directAutoFallback = v; saveSettingsPatch({ directAutoFallback: v }); });
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });
   toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; saveSettingsPatch({ showUnofficialNote: v }); applyUnofficialNote(v); });

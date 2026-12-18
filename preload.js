@@ -123,8 +123,14 @@ contextBridge.exposeInMainWorld('lunar', {
     ipcRenderer.on('direct:stream-error', fn);
     return () => ipcRenderer.removeListener('direct:stream-error', fn);
   },
+  onDirectFallback: (cb) => {
+    const fn = (_e, info) => cb(info);
+    ipcRenderer.on('direct:fallback', fn);
+    return () => ipcRenderer.removeListener('direct:fallback', fn);
+  },
   reportDirectState: (state) => ipcRenderer.send('direct:state', state),
   reportDirectEnded: (videoId) => ipcRenderer.send('direct:ended', videoId),
   reportDirectError: (info) => ipcRenderer.send('direct:error', info),
-  directSeekStream: (sec) => ipcRenderer.invoke('direct:seek-stream', sec)
+  directSeekStream: (sec) => ipcRenderer.invoke('direct:seek-stream', sec),
+  switchToGuestFallback: () => ipcRenderer.invoke('direct:fallback-to-guest')
 });

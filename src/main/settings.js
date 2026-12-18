@@ -4,7 +4,7 @@ const path = require('node:path');
 const SETTINGS_DEFAULTS = {
   eqEnabled: false, eqGains: [0, 0, 0, 0, 0], preampDb: 0, limiter: true, loudnessNormalize: false,
   fadeInSec: 0, outputDeviceId: '', skipSilence: false,
-  toastEnabled: true, startView: 'home', playbackEngine: 'guest',
+  toastEnabled: true, startView: 'home', playbackEngine: 'guest', directAutoFallback: true,
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, lyricsOffsets: {}, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, pitchPreserveFormant: false, mediaKeys: false, lyricsFontSize: 15,

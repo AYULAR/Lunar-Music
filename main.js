@@ -52,6 +52,7 @@ const MUSIC_HOME = 'https://music.youtube.com/';
 const { SETTINGS_DEFAULTS, createSettingsStore } = require('./src/main/settings');
 const { createSessionHeadersController } = require('./src/main/csp');
 const { createYtmHistoryTracker } = require('./src/main/ytm-history');
+const { createDirectFallbackTracker } = require('./src/main/direct-fallback');
 const {
   guestGetState,
   guestToggle,
@@ -113,6 +114,7 @@ let directMeta = null;
 let directState = { paused: true, currentTime: 0, duration: 0, volume: 0.8, muted: false, playbackRate: 1 };
 let directRepeat = 'off';
 let directShuffle = false;
+const directFallback = createDirectFallbackTracker({ threshold: 2, windowMs: 60000 });
 function useDirect() {
   return loadSettings().playbackEngine === 'direct' && directMeta;
 }
@@ -129,7 +131,10 @@ const sabrEngine = createSabrEngine({
   onMeta: (meta) => safeSend('direct:stream-meta', meta),
   onChunk: (streamId, chunk) => safeSend('direct:stream-chunk', streamId, chunk),
   onEnd: (streamId) => safeSend('direct:stream-end', streamId),
-  onError: (streamId, msg) => safeSend('direct:stream-error', streamId, msg)
+  onError: (streamId, msg) => {
+    safeSend('direct:stream-error', streamId, msg);
+    handleDirectFailure({ videoId: directMeta ? directMeta.id : '', streamId, message: msg });
+  }
 });
 const headersCtrl = createSessionHeadersController({
   isHeadless: () => !videoMode && mode !== 'browse',
@@ -1276,6 +1281,7 @@ ipcMain.on('direct:state', (_e, s) => {
     albumId: directMeta.albumId || s.albumId || ''
   };
   lastState = merged;
+  if (!s.paused && Number(s.currentTime) > 0.5) directFallback.recordSuccess();
   safeSend('player-state', merged);
   statsStore.recordTick(merged);
   if (sleepTimer && sleepTimer.mode === 'trackEnd' && sleepPrevVideoId && merged.videoId && merged.videoId !== sleepPrevVideoId) {
@@ -1293,10 +1299,62 @@ ipcMain.on('direct:ended', (_e, videoId) => {
   }
   directAdvance(1).catch(() => {});
 });
+async function switchDirectToGuest({ reason = '', message = '', auto = false } = {}) {
+  const trackToReplay = directMeta
+    ? { ...directMeta }
+    : (lastPlayMeta && lastPlayMeta.id
+      ? { id: lastPlayMeta.id, playlistId: lastPlayMeta.playlistId || '', ...(lastPlayMeta.meta || {}) }
+      : null);
+  saveSettings({ playbackEngine: 'guest' });
+  directFallback.reset();
+  sabrEngine.stopStream();
+  directMeta = null;
+  safeSend('direct:cmd', { type: 'stop' });
+  if (guest && !guest.webContents.isDestroyed()) {
+    const u = guest.webContents.getURL();
+    if (!u || u === 'about:blank') {
+      await applyAdblock(guest.webContents.session).catch(() => {});
+      if (!trackToReplay && guest && !guest.webContents.isDestroyed()) {
+        guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
+      }
+    }
+  }
+  if (trackToReplay && trackToReplay.id) {
+    await requestPlayVideo(trackToReplay.id, trackToReplay.playlistId || '', trackToReplay).catch(() => {});
+  }
+  console.log(`[lunar] switched direct -> guest (${auto ? 'auto' : 'manual'}): ${reason || message || 'user request'}`);
+  return { ok: true, playbackEngine: 'guest' };
+}
+function handleDirectFailure({ videoId = '', streamId = 0, message = '' } = {}) {
+  if (loadSettings().playbackEngine !== 'direct') return;
+  const res = directFallback.recordFailure({ videoId, streamId, message });
+  if (res.deduplicated) return;
+  console.log(`[lunar] direct playback error (${res.count}/${res.threshold}):`, videoId, message);
+  sabrEngine.stopStream();
+  if (res.reachedThreshold && loadSettings().directAutoFallback !== false) {
+    switchDirectToGuest({ reason: res.reason, message, auto: true }).catch(() => {});
+    safeSend('direct:fallback', {
+      mode: 'auto',
+      reason: res.reason,
+      message: String(message || ''),
+      videoId: String(videoId || ''),
+      count: res.count
+    });
+  } else {
+    safeSend('direct:fallback', {
+      mode: 'manual',
+      reason: res.reason,
+      message: String(message || ''),
+      videoId: String(videoId || ''),
+      count: res.count
+    });
+  }
+}
 ipcMain.on('direct:error', (_e, info) => {
   if (loadSettings().playbackEngine !== 'direct' || !info) return;
-  console.log('[lunar] direct playback error:', info.videoId, info.message);
+  handleDirectFailure({ videoId: info.videoId, streamId: info.streamId || 0, message: info.message });
 });
+ipcMain.handle('direct:fallback-to-guest', async () => switchDirectToGuest({ reason: '手動切替', auto: false }));
 ipcMain.handle('direct:seek-stream', (_e, sec) => {
   if (!useDirect()) return false;
   const s = Math.max(0, Number(sec) || 0);
@@ -2148,6 +2206,9 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && (patch.visualizer !== undefined || patch.lowPowerMode !== undefined || patch.reduceMotion !== undefined || patch.playbackEngine !== undefined)) {
     if (patch.visualizer === true && guestReady()) await runInGuest(guest, guestInstallVisualizer);
     syncGuestVisualizerActive();
+  }
+  if (patch && patch.playbackEngine !== undefined) {
+    directFallback.reset();
   }
   if (patch && patch.playbackEngine === 'mpv') {
     if (guestLoaded()) runInGuest(guest, guestPause).catch(() => {});

@@ -923,6 +923,21 @@ body:not(.playing) .q-eq i { transform: scaleY(.36); }
 .track-toast #toastTitle { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .track-toast #toastArtist { font-size: 12px; color: var(--sub); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.engine-notice {
+  position: fixed; right: 18px; bottom: 88px; z-index: 95;
+  display: flex; align-items: flex-start; gap: 10px; max-width: 420px;
+  padding: 12px 14px; border-radius: 18px;
+  background: rgba(16, 14, 24, .88); border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 22px 54px rgba(0,0,0,.5);
+  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  animation: toastIn .35s var(--ease-out) both;
+}
+.engine-notice-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.engine-notice-body strong { font-size: 13.5px; font-weight: 600; }
+.engine-notice-body span { font-size: 12px; color: var(--sub); line-height: 1.4; }
+.engine-notice-actions { margin-top: 6px; display: flex; gap: 8px; }
+#engineNoticeClose { padding: 4px 8px; flex: none; font-size: 13px; }
+
 /* ---------- now-playing equalizer on current row ---------- */
 .eq { display: flex; visibility: hidden; align-items: flex-end; gap: 2.5px; height: 14px; margin-left: 8px; flex: none; contain: layout style; }
 .search-row.current .eq { visibility: visible; }
@@ -1259,7 +1274,8 @@ body.low-power .lyrics-toolbar { background: #151420; }
 body.low-power .search-suggest { background: #181726; box-shadow: 0 10px 26px rgba(0,0,0,.45); }
 body.low-power .context-menu { background: #1a1929; box-shadow: 0 10px 28px rgba(0,0,0,.5); }
 body.low-power .modal-box { background: #191827; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
-body.low-power .track-toast { background: #191827; box-shadow: 0 10px 24px rgba(0,0,0,.45); }
+body.low-power .track-toast,
+body.low-power .engine-notice { background: #191827; box-shadow: 0 10px 24px rgba(0,0,0,.45); }
 body.low-power .art-frame { box-shadow: 0 12px 30px rgba(0,0,0,.42); }
 body.low-power .play-all-btn { box-shadow: none; }
 body.low-power.light { background: #f2f0f8; }
@@ -1271,7 +1287,8 @@ body.low-power.light .lyrics-toolbar { background: #f7f5fc; }
 body.low-power.light .search-suggest { background: #ffffff; box-shadow: 0 10px 26px rgba(34,30,46,.14); }
 body.low-power.light .context-menu { background: #ffffff; box-shadow: 0 10px 28px rgba(34,30,46,.16); }
 body.low-power.light .modal-box { background: #ffffff; box-shadow: 0 14px 36px rgba(34,30,46,.2); }
-body.low-power.light .track-toast { background: #ffffff; box-shadow: 0 10px 24px rgba(34,30,46,.14); }
+body.low-power.light .track-toast,
+body.low-power.light .engine-notice { background: #ffffff; box-shadow: 0 10px 24px rgba(34,30,46,.14); }
 body.low-power.light .art-frame { box-shadow: 0 12px 30px rgba(34,30,46,.14); }
 
 /* ---------- light theme (body.light; setting: theme=light/system) ---------- */
@@ -1331,7 +1348,8 @@ body.light .lyrics-toolbar {
 body.light .lyrics-badge,
 body.light .lyrics-btn { background: rgba(34,30,46,.07); color: var(--text); }
 body.light .lyrics-btn:hover { background: rgba(var(--accent-rgb), .2); }
-body.light .track-toast { background: rgba(255,255,255,.92); }
+body.light .track-toast,
+body.light .engine-notice { background: rgba(255,255,255,.92); }
 body.light .settings-select,
 body.light .modal-field input[type="text"],
 body.light .modal-field textarea,

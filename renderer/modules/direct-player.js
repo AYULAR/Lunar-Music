@@ -502,6 +502,7 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
     ignoreErrors = false;
 
     currentVideoId = String(videoId || '');
+    activeStreamId = 0;
     currentMeta = meta ? { ...meta } : null;
     currentLoudnessDb = null;
     knownDurationSec = Number(meta && meta.durationSec) || 0;
@@ -611,10 +612,10 @@ export function createDirectPlayer({ onState, onEnded, onError, onVizLevels, isV
   }
 
   function handleStreamError(streamId, message) {
-    if (!active || streamId !== activeStreamId) return;
+    if (!active || (activeStreamId && streamId !== activeStreamId)) return;
     stopVizLoop();
     if (typeof onError === 'function') {
-      onError(currentVideoId, message || 'Stream error');
+      onError(currentVideoId, message || 'Stream error', streamId);
     }
   }
 
