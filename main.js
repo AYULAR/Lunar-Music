@@ -54,6 +54,7 @@ const { createSessionHeadersController } = require('./src/main/csp');
 const { createYtmHistoryTracker } = require('./src/main/ytm-history');
 const { createDirectFallbackTracker } = require('./src/main/direct-fallback');
 const { createUpdater } = require('./src/main/updater');
+const { createSleepTimer } = require('./src/main/sleep-timer');
 const {
   guestGetState,
   guestToggle,
@@ -161,6 +162,22 @@ const updater = createUpdater({
   shell,
   loadSettings,
   sendStatus: (s) => safeSend('updater:state', s)
+});
+const sleepTimerCtrl = createSleepTimer({
+  loadSettings,
+  getLastState: () => lastState,
+  getPendingPlayVideoId: () => pendingPlayVideoId,
+  broadcast: (s) => safeSend('sleep-timer-state', s),
+  fadeOut: (sec) => {
+    if (guestReady() && !useMpv() && !useDirect()) {
+      return runInGuest(guest, guestFadeOut, sec);
+    }
+    if (useDirect()) {
+      safeSend('direct:cmd', { type: 'fade-out', seconds: sec });
+    }
+  },
+  pause: () => playerPause(),
+  setVolume01: (v) => playerSetVolume01(v)
 });
 const apiServerCtrl = createApiServer({
   loadSettings,
@@ -452,7 +469,7 @@ function startPolling() {
       }
       maybeUpdateDiscord();
       statsStore.recordTick(lastState);
-      checkSleepTimer();
+      sleepTimerCtrl.check();
       maybeSendNextUp();
     } catch { /* guest navigating; retry next tick */ }
     setTimeout(tick, delay);
@@ -865,7 +882,7 @@ ipcMain.handle('mode:get', () => mode);
 
 async function requestPlayVideo(id, playlistId, meta, opts) {
   lastPlayMeta = { id, playlistId: playlistId || (meta && meta.playlistId) || '', meta: meta || null };
-  if (sleepTimer && sleepTimer.mode === 'trackEnd') sleepPrevVideoId = id;
+  sleepTimerCtrl.onPlayRequested(id);
   if (loadSettings().playbackEngine === 'direct') {
     if (guestLoaded()) await runInGuest(guest, guestPause).catch(() => null);
     if (mpvProc) {
@@ -1293,10 +1310,7 @@ ipcMain.on('direct:state', (_e, s) => {
   if (!s.paused && Number(s.currentTime) > 0.5) directFallback.recordSuccess();
   safeSend('player-state', merged);
   statsStore.recordTick(merged);
-  if (sleepTimer && sleepTimer.mode === 'trackEnd' && sleepPrevVideoId && merged.videoId && merged.videoId !== sleepPrevVideoId) {
-    clearSleepTimer();
-    playerPause().catch(() => {});
-  }
+  sleepTimerCtrl.onDirectTrackChanged(merged.videoId);
   maybeUpdateDiscord();
   savePlaybackStateNow(false);
 });
@@ -1310,7 +1324,7 @@ ipcMain.on('direct:ended', (_e, videoId) => {
 });
 ipcMain.on('direct:crossfade', (_e, info) => {
   if (loadSettings().playbackEngine !== 'direct' || !directMeta || !info || info.videoId !== directMeta.id) return;
-  if (sleepTimer && sleepTimer.mode === 'trackEnd') return;
+  if (sleepTimerCtrl.isTrackEnd()) return;
   const fadeSec = Math.max(0, Math.min(12, Number(info.fadeSec) || 0));
   if (fadeSec <= 0) return;
   if (directRepeat === 'one') {
@@ -2429,65 +2443,9 @@ function vizSampleLoop() {
 }
 vizSampleLoop();
 
-let sleepTimer = null; // { mode: 'minutes', deadline } | { mode: 'trackEnd' } | null
-let sleepPrevVideoId = '';
-let sleepFadeTimer = null;
-function clearSleepFade() {
-  if (sleepFadeTimer) { clearTimeout(sleepFadeTimer); sleepFadeTimer = null; }
-}
-function broadcastSleepTimer() {
-  safeSend('sleep-timer-state', sleepTimer);
-}
-function expireSleepTimer() {
-  const mode = sleepTimer && sleepTimer.mode;
-  sleepTimer = null;
-  clearSleepFade();
-  broadcastSleepTimer();
-  const vol = loadSettings().volume != null ? loadSettings().volume : 0.8;
-  if (guestReady() && !useMpv()) {
-    runInGuest(guest, guestFadeOut, mode === 'trackEnd' ? 1.2 : 4).catch(() => {});
-  }
-  sleepFadeTimer = setTimeout(async () => {
-    sleepFadeTimer = null;
-    await playerPause().catch(() => {});
-    await playerSetVolume01(vol).catch(() => {});
-  }, mode === 'trackEnd' ? 1300 : 4200);
-}
-function checkSleepTimer() {
-  if (!sleepTimer) { sleepPrevVideoId = (lastState && lastState.videoId) || sleepPrevVideoId; return; }
-  if (sleepTimer.mode === 'minutes' && Date.now() >= sleepTimer.deadline) {
-    expireSleepTimer();
-    return;
-  }
-  if (sleepTimer.mode === 'trackEnd' && lastState && lastState.videoId
-      && sleepPrevVideoId && lastState.videoId !== sleepPrevVideoId
-      && pendingPlayVideoId !== lastState.videoId) {
-    expireSleepTimer();
-    return;
-  }
-  if (lastState && lastState.videoId) sleepPrevVideoId = lastState.videoId;
-}
-ipcMain.handle('sleep-timer:set-minutes', (_e, minutes) => {
-  const mins = Number(minutes);
-  if (!isFinite(mins) || mins <= 0) return sleepTimer;
-  clearSleepFade();
-  sleepTimer = { mode: 'minutes', deadline: Date.now() + mins * 60000 };
-  broadcastSleepTimer();
-  return sleepTimer;
-});
-ipcMain.handle('sleep-timer:set-track-end', () => {
-  clearSleepFade();
-  sleepTimer = { mode: 'trackEnd' };
-  sleepPrevVideoId = (lastState && lastState.videoId) || '';
-  broadcastSleepTimer();
-  return sleepTimer;
-});
-ipcMain.handle('sleep-timer:clear', () => {
-  clearSleepFade();
-  sleepTimer = null;
-  broadcastSleepTimer();
-  return sleepTimer;
-});
+ipcMain.handle('sleep-timer:set-minutes', (_e, minutes) => sleepTimerCtrl.setMinutes(minutes));
+ipcMain.handle('sleep-timer:set-track-end', () => sleepTimerCtrl.setTrackEnd());
+ipcMain.handle('sleep-timer:clear', () => sleepTimerCtrl.clear());
 
 /* ---- Next-up announcement (last ~8 seconds of a track) ---- */
 let nextUpSentFor = '';
@@ -2802,7 +2760,7 @@ if (gotSingleInstanceLock && !process.env.AURA_TEST_SEARCH) {
 app.on('will-quit', () => {
   try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
   if (vizSampleTimer) { clearTimeout(vizSampleTimer); vizSampleTimer = null; }
-  clearSleepFade();
+  sleepTimerCtrl.clearFade();
   clearMpvFade();
   if (activeDownloadProc) { try { activeDownloadProc.kill(); } catch {} activeDownloadProc = null; }
   if (mpvProc) {
