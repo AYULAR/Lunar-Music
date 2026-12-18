@@ -1328,7 +1328,11 @@ function renderSettingsPage() {
     checkForUpdates: () => window.lunar.checkForUpdates(),
     downloadUpdate: () => window.lunar.downloadUpdate(),
     installUpdate: () => window.lunar.installUpdate(),
-    openReleasePage: () => window.lunar.openReleasePage()
+    openReleasePage: () => window.lunar.openReleasePage(),
+    lastfmStartAuth: () => window.lunar.lastfmStartAuth(),
+    lastfmCompleteAuth: () => window.lunar.lastfmCompleteAuth(),
+    lastfmDisconnect: () => window.lunar.lastfmDisconnect(),
+    lastfmGetStatus: () => window.lunar.lastfmGetStatus()
   });
 }
 

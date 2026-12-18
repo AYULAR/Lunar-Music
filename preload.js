@@ -148,5 +148,9 @@ contextBridge.exposeInMainWorld('lunar', {
     const fn = (_e, s) => cb(s);
     ipcRenderer.on('updater:state', fn);
     return () => ipcRenderer.removeListener('updater:state', fn);
-  }
+  },
+  lastfmStartAuth: () => ipcRenderer.invoke('lastfm:auth-start'),
+  lastfmCompleteAuth: () => ipcRenderer.invoke('lastfm:auth-complete'),
+  lastfmDisconnect: () => ipcRenderer.invoke('lastfm:disconnect'),
+  lastfmGetStatus: () => ipcRenderer.invoke('lastfm:status')
 });

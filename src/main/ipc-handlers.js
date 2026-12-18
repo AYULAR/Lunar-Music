@@ -29,6 +29,7 @@ function registerIpcHandlers(ipcMain, deps) {
     requestPlayVideo,
     sleepTimerCtrl,
     updater,
+    lastfm,
     downloadManager,
     statsStore,
     resolveArtistAvatar,
@@ -112,6 +113,12 @@ function registerIpcHandlers(ipcMain, deps) {
   ipcMain.handle('updater:download', () => updater.downloadUpdate());
   ipcMain.handle('updater:install', () => updater.installUpdate());
   ipcMain.handle('updater:open-release', () => updater.openReleasePage());
+
+  // Last.fm Scrobbler (opt-in)
+  ipcMain.handle('lastfm:auth-start', () => lastfm.startAuth());
+  ipcMain.handle('lastfm:auth-complete', () => lastfm.completeAuth());
+  ipcMain.handle('lastfm:disconnect', () => lastfm.disconnect());
+  ipcMain.handle('lastfm:status', () => lastfm.getStatus());
 
   // Downloads
   ipcMain.handle('download-current', async () => {

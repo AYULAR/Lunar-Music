@@ -28,7 +28,11 @@ export function renderSettingsPage(deps) {
     checkForUpdates,
     downloadUpdate,
     installUpdate,
-    openReleasePage
+    openReleasePage,
+    lastfmStartAuth,
+    lastfmCompleteAuth,
+    lastfmDisconnect,
+    lastfmGetStatus
   } = deps;
 
   const curSettings = getCurrentSettings();
@@ -431,6 +435,108 @@ export function renderSettingsPage(deps) {
     sbCatsWrap.appendChild(chip);
   }
   sbCatRow.appendChild(sbCatsWrap);
+
+  toggle(integrations, 'Last.fm Scrobbler（再生履歴をLast.fmへ送信）', st.lastfmEnabled === true, (v) => {
+    st.lastfmEnabled = v;
+    saveSettingsPatch({ lastfmEnabled: v });
+  });
+
+  const lfmKeyRow = row(integrations, 'Last.fm API Key');
+  const lfmKeyInp = document.createElement('input');
+  lfmKeyInp.type = 'text';
+  lfmKeyInp.className = 'settings-select';
+  lfmKeyInp.placeholder = 'Last.fm API Key';
+  lfmKeyInp.value = st.lastfmApiKey || '';
+  lfmKeyInp.addEventListener('change', () => {
+    st.lastfmApiKey = lfmKeyInp.value.trim();
+    saveSettingsPatch({ lastfmApiKey: st.lastfmApiKey });
+  });
+  lfmKeyRow.appendChild(lfmKeyInp);
+
+  const lfmSecretRow = row(integrations, 'Last.fm Shared Secret');
+  const lfmSecretInp = document.createElement('input');
+  lfmSecretInp.type = 'password';
+  lfmSecretInp.className = 'settings-select';
+  lfmSecretInp.placeholder = 'Shared Secret';
+  lfmSecretInp.value = st.lastfmApiSecret || '';
+  lfmSecretInp.addEventListener('change', () => {
+    st.lastfmApiSecret = lfmSecretInp.value.trim();
+    saveSettingsPatch({ lastfmApiSecret: st.lastfmApiSecret });
+  });
+  lfmSecretRow.appendChild(lfmSecretInp);
+
+  const lfmAuthRow = row(integrations, 'Last.fm アカウント連携');
+  const lfmStatus = document.createElement('span');
+  lfmStatus.className = 's-val';
+  const lfmStartBtn = document.createElement('button');
+  lfmStartBtn.type = 'button';
+  lfmStartBtn.className = 'chip';
+  lfmStartBtn.textContent = '認証を開始';
+  const lfmCompleteBtn = document.createElement('button');
+  lfmCompleteBtn.type = 'button';
+  lfmCompleteBtn.className = 'chip active';
+  lfmCompleteBtn.textContent = '認証を完了';
+  const lfmDisconnectBtn = document.createElement('button');
+  lfmDisconnectBtn.type = 'button';
+  lfmDisconnectBtn.className = 'chip';
+  lfmDisconnectBtn.textContent = '切断';
+
+  const applyLfmStatus = (s) => {
+    const info = s || {};
+    if (info.connected) {
+      lfmStatus.textContent = info.username ? `接続済み: ${info.username}` : '接続済み';
+      lfmStartBtn.hidden = true;
+      lfmCompleteBtn.hidden = true;
+      lfmDisconnectBtn.hidden = false;
+    } else if (info.pendingAuth) {
+      lfmStatus.textContent = 'ブラウザで承認後「認証を完了」を押してください';
+      lfmStartBtn.hidden = false;
+      lfmCompleteBtn.hidden = false;
+      lfmDisconnectBtn.hidden = true;
+    } else {
+      lfmStatus.textContent = info.lastError ? `エラー: ${info.lastError}` : '未接続';
+      lfmStartBtn.hidden = false;
+      lfmCompleteBtn.hidden = true;
+      lfmDisconnectBtn.hidden = true;
+    }
+  };
+  applyLfmStatus({ connected: Boolean(st.lastfmSessionKey), username: st.lastfmUsername || '' });
+  if (typeof lastfmGetStatus === 'function') {
+    lastfmGetStatus().then((s) => applyLfmStatus(s)).catch(() => {});
+  }
+
+  lfmStartBtn.addEventListener('click', async () => {
+    if (typeof lastfmStartAuth !== 'function') return;
+    lfmStartBtn.disabled = true;
+    const res = await lastfmStartAuth().catch((e) => ({ ok: false, error: e.message }));
+    lfmStartBtn.disabled = false;
+    if (res && res.ok) {
+      applyLfmStatus({ connected: false, pendingAuth: true });
+    } else {
+      lfmStatus.textContent = `エラー: ${(res && res.error) || '認証を開始できませんでした'}`;
+    }
+  });
+  lfmCompleteBtn.addEventListener('click', async () => {
+    if (typeof lastfmCompleteAuth !== 'function') return;
+    lfmCompleteBtn.disabled = true;
+    const res = await lastfmCompleteAuth().catch((e) => ({ ok: false, error: e.message }));
+    lfmCompleteBtn.disabled = false;
+    if (res && res.ok) {
+      st.lastfmSessionKey = 'connected';
+      st.lastfmUsername = res.username || '';
+      applyLfmStatus({ connected: true, username: res.username || '' });
+    } else {
+      lfmStatus.textContent = `エラー: ${(res && res.error) || '認証を完了できませんでした'}`;
+    }
+  });
+  lfmDisconnectBtn.addEventListener('click', async () => {
+    if (typeof lastfmDisconnect !== 'function') return;
+    await lastfmDisconnect().catch(() => {});
+    st.lastfmSessionKey = '';
+    st.lastfmUsername = '';
+    applyLfmStatus({ connected: false, pendingAuth: false });
+  });
+  lfmAuthRow.append(lfmStatus, lfmStartBtn, lfmCompleteBtn, lfmDisconnectBtn);
 
   const updGroup = group('アップデート');
   const upd = (typeof getUpdateState === 'function' ? getUpdateState() : null) || {};

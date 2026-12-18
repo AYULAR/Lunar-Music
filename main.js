@@ -106,6 +106,7 @@ const { createStatsStore } = require('./src/main/stats');
 const { createPoTokenProvider } = require('./src/main/pot-provider');
 const { createSabrEngine } = require('./src/main/sabr-engine');
 const { createSponsorBlockController } = require('./src/main/sponsorblock');
+const { createLastfmScrobbler } = require('./src/main/lastfm');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
 const statsStore = createStatsStore(() => app.getPath('userData'));
@@ -161,6 +162,11 @@ const sponsorBlock = createSponsorBlockController({
   seekTo: (sec) => playerSeek(sec),
   hasABLoop: () => !!activeABLoop,
   onSkipped: (info) => safeSend('sponsorblock:skipped', info)
+});
+const lastfm = createLastfmScrobbler({
+  getSettings: loadSettings,
+  saveSettings,
+  openExternal: (url) => shell.openExternal(url)
 });
 const updater = createUpdater({
   app,
@@ -512,6 +518,7 @@ function startPolling() {
       maybeUpdateDiscord();
       statsStore.recordTick(lastState);
       sponsorBlock.onState(lastState);
+      lastfm.onState(lastState);
       sleepTimerCtrl.check();
       maybeSendNextUp();
     } catch { /* guest navigating; retry next tick */ }
@@ -1134,6 +1141,7 @@ ipcMain.on('direct:state', (_e, s) => {
   safeSend('player-state', merged);
   statsStore.recordTick(merged);
   sponsorBlock.onState(merged);
+  lastfm.onState(merged);
   sleepTimerCtrl.onDirectTrackChanged(merged.videoId);
   maybeUpdateDiscord();
   savePlaybackStateNow(false);
@@ -2052,6 +2060,9 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   if (patch && (patch.sponsorBlockEnabled !== undefined || patch.sponsorBlockCategories !== undefined)) {
     sponsorBlock.reset();
   }
+  if (patch && (patch.lastfmEnabled !== undefined || patch.lastfmApiKey !== undefined || patch.lastfmApiSecret !== undefined)) {
+    lastfm.reset();
+  }
   if (patch && patch.playbackEngine === 'mpv') {
     if (guestLoaded()) runInGuest(guest, guestPause).catch(() => {});
     sabrEngine.stopStream();
@@ -2403,6 +2414,7 @@ registerIpcHandlers(ipcMain, {
   requestPlayVideo,
   sleepTimerCtrl,
   updater,
+  lastfm,
   downloadManager,
   statsStore,
   resolveArtistAvatar,

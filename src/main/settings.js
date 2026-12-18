@@ -6,6 +6,7 @@ const SETTINGS_DEFAULTS = {
   fadeInSec: 0, crossfadeSec: 0, outputDeviceId: '', skipSilence: false,
   toastEnabled: true, startView: 'home', playbackEngine: 'guest', directAutoFallback: true, autoCheckUpdates: true,
   sponsorBlockEnabled: false, sponsorBlockCategories: ['music_offtopic', 'sponsor', 'intro', 'outro'],
+  lastfmEnabled: false, lastfmApiKey: '', lastfmApiSecret: '', lastfmSessionKey: '', lastfmUsername: '',
   volume: 0.8, recordYtmHistory: true, notifyOnTrackChange: false,
   accentColor: '', lyricsAutoScroll: true, lyricsOffsets: {}, recordSearchHistory: true,
   showRecentPlays: true, downloadDir: '', playbackRate: 1, pitchSemitones: 0, pitchPreserveFormant: false, mediaKeys: false, lyricsFontSize: 15,
