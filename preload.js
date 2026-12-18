@@ -128,6 +128,11 @@ contextBridge.exposeInMainWorld('lunar', {
     ipcRenderer.on('direct:fallback', fn);
     return () => ipcRenderer.removeListener('direct:fallback', fn);
   },
+  onSponsorBlockSkipped: (cb) => {
+    const fn = (_e, info) => cb(info);
+    ipcRenderer.on('sponsorblock:skipped', fn);
+    return () => ipcRenderer.removeListener('sponsorblock:skipped', fn);
+  },
   reportDirectState: (state) => ipcRenderer.send('direct:state', state),
   reportDirectEnded: (videoId) => ipcRenderer.send('direct:ended', videoId),
   reportDirectError: (info) => ipcRenderer.send('direct:error', info),

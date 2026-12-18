@@ -105,6 +105,7 @@ const { parseLrc } = require('./src/main/lyrics');
 const { createStatsStore } = require('./src/main/stats');
 const { createPoTokenProvider } = require('./src/main/pot-provider');
 const { createSabrEngine } = require('./src/main/sabr-engine');
+const { createSponsorBlockController } = require('./src/main/sponsorblock');
 
 const { loadSettings, saveSettings } = createSettingsStore(() => app.getPath('userData'));
 const statsStore = createStatsStore(() => app.getPath('userData'));
@@ -153,6 +154,13 @@ const queue = createQueueManager({
 const discordClient = createDiscordClient({
   loadSettings,
   getLastState: () => lastState
+});
+let activeABLoop = null;
+const sponsorBlock = createSponsorBlockController({
+  getSettings: loadSettings,
+  seekTo: (sec) => playerSeek(sec),
+  hasABLoop: () => !!activeABLoop,
+  onSkipped: (info) => safeSend('sponsorblock:skipped', info)
 });
 const updater = createUpdater({
   app,
@@ -503,6 +511,7 @@ function startPolling() {
       }
       maybeUpdateDiscord();
       statsStore.recordTick(lastState);
+      sponsorBlock.onState(lastState);
       sleepTimerCtrl.check();
       maybeSendNextUp();
     } catch { /* guest navigating; retry next tick */ }
@@ -676,6 +685,7 @@ async function applyPlaybackRate() {
 }
 async function playerSetABLoop(range) {
   const valid = range && isFinite(range.a) && isFinite(range.b) && Number(range.b) > Number(range.a);
+  activeABLoop = valid ? { a: Number(range.a), b: Number(range.b) } : null;
   if (useMpv()) {
     if (valid) {
       mpvSend(['set_property', 'ab-loop-a', Number(range.a)]);
@@ -1123,6 +1133,7 @@ ipcMain.on('direct:state', (_e, s) => {
   if (!s.paused && Number(s.currentTime) > 0.5) directFallback.recordSuccess();
   safeSend('player-state', merged);
   statsStore.recordTick(merged);
+  sponsorBlock.onState(merged);
   sleepTimerCtrl.onDirectTrackChanged(merged.videoId);
   maybeUpdateDiscord();
   savePlaybackStateNow(false);
@@ -2037,6 +2048,9 @@ ipcMain.handle('set-settings', async (_e, patch) => {
   }
   if (patch && patch.playbackEngine !== undefined) {
     directFallback.reset();
+  }
+  if (patch && (patch.sponsorBlockEnabled !== undefined || patch.sponsorBlockCategories !== undefined)) {
+    sponsorBlock.reset();
   }
   if (patch && patch.playbackEngine === 'mpv') {
     if (guestLoaded()) runInGuest(guest, guestPause).catch(() => {});

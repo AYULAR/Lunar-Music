@@ -1698,6 +1698,18 @@ function applyAllSettings(st) {
   applySidebarCollapse();
 }
 window.lunar.onMode(applyMode);
+window.lunar.onSponsorBlockSkipped((info) => {
+  if (!info || !info.category) return;
+  const labels = {
+    music_offtopic: '非音楽パート',
+    sponsor: 'スポンサー区間',
+    intro: 'イントロ',
+    outro: 'アウトロ',
+    selfpromo: '自己宣伝',
+    interaction: '登録・高評価の依頼'
+  };
+  playerControls.setDownloadStatus(`${labels[info.category] || info.category}をスキップしました`, { autoClear: true });
+});
 window.lunar.onMiniMode((m) => document.body.classList.toggle('mini-mode', m));
 window.lunar.getMode().then(applyMode);
 

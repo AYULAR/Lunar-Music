@@ -390,6 +390,48 @@ export function renderSettingsPage(deps) {
   });
   toggle(privacy, '検索候補に最近再生した曲を表示', st.showRecentPlays !== false, (v) => { st.showRecentPlays = v; saveSettingsPatch({ showRecentPlays: v }); });
 
+  const integrations = group('外部連携（オプトイン）');
+  const integrationsNote = document.createElement('p');
+  integrationsNote.className = 's-hint';
+  integrationsNote.textContent = '各機能を有効にした場合のみ外部サーバーと通信します（初期値はすべてオフ）。';
+  integrations.appendChild(integrationsNote);
+
+  toggle(integrations, 'SponsorBlock（非音楽・スポンサー区間を自動スキップ）', st.sponsorBlockEnabled === true, (v) => {
+    st.sponsorBlockEnabled = v;
+    saveSettingsPatch({ sponsorBlockEnabled: v });
+  });
+  const sbCatRow = row(integrations, 'スキップ対象カテゴリ');
+  const sbCatsWrap = document.createElement('div');
+  sbCatsWrap.className = 'chip-row';
+  const sbCategories = [
+    ['music_offtopic', '非音楽パート'],
+    ['sponsor', 'スポンサー'],
+    ['intro', 'イントロ'],
+    ['outro', 'アウトロ'],
+    ['selfpromo', '自己宣伝'],
+    ['interaction', '登録依頼']
+  ];
+  const activeCats = new Set(Array.isArray(st.sponsorBlockCategories) && st.sponsorBlockCategories.length
+    ? st.sponsorBlockCategories
+    : ['music_offtopic', 'sponsor', 'intro', 'outro']);
+  for (const [catId, catLabel] of sbCategories) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip' + (activeCats.has(catId) ? ' active' : '');
+    chip.dataset.sbCategory = catId;
+    chip.textContent = catLabel;
+    chip.addEventListener('click', () => {
+      if (activeCats.has(catId)) activeCats.delete(catId);
+      else activeCats.add(catId);
+      chip.classList.toggle('active', activeCats.has(catId));
+      const nextCats = sbCategories.map(([id]) => id).filter((id) => activeCats.has(id));
+      st.sponsorBlockCategories = nextCats;
+      saveSettingsPatch({ sponsorBlockCategories: nextCats });
+    });
+    sbCatsWrap.appendChild(chip);
+  }
+  sbCatRow.appendChild(sbCatsWrap);
+
   const updGroup = group('アップデート');
   const upd = (typeof getUpdateState === 'function' ? getUpdateState() : null) || {};
   const verRow = row(updGroup, '現在のバージョン');
