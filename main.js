@@ -36,13 +36,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    } else if (app.isReady()) {
-      createWindow();
-    }
+    windowManager.focusOrCreate(app.isReady());
   });
 }
 
@@ -56,6 +50,7 @@ const { createDirectFallbackTracker } = require('./src/main/direct-fallback');
 const { createUpdater } = require('./src/main/updater');
 const { createSleepTimer } = require('./src/main/sleep-timer');
 const { createDownloadManager } = require('./src/main/download-manager');
+const { createWindowManager } = require('./src/main/window-manager');
 const {
   guestGetState,
   guestToggle,
@@ -140,7 +135,7 @@ const sabrEngine = createSabrEngine({
   }
 });
 const headersCtrl = createSessionHeadersController({
-  isHeadless: () => !videoMode && mode !== 'browse',
+  isHeadless: () => windowManager.isHeadless(),
   allowYtmStats: () => loadSettings().recordYtmHistory !== false
 });
 const ytmHistory = createYtmHistoryTracker({
@@ -213,18 +208,14 @@ function maybeUpdateDiscord() { discordClient.maybeUpdate(); }
 function syncApiServer() { apiServerCtrl.sync(); }
 function stopApiServer(cb) { apiServerCtrl.stop(cb); }
 function safeSend(channel, ...args) {
-  if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-    win.webContents.send(channel, ...args);
-  }
+  windowManager.safeSend(channel, ...args);
 }
 
 /* ------------------------------------------------------------------ */
 
 let win = null;
-let winMinimized = false;
-let winVisible = true;
 let guest = null;
-let mode = 'player'; // 'player' | 'browse'
+let cachesWarmed = false;
 let lastState = null;
 let pendingPlayVideoId = null;
 let pendingPlayPlaylistId = '';
@@ -237,52 +228,88 @@ let testNavigated = false;
 let testSwitchDone = false;
 let lastDebugKey = '';
 
-let videoMode = false;
-let videoBounds = null;
-let lastGuestHeadless = null;
-function syncGuestHeadless(force = false) {
-  if (!guestReady()) return;
-  const want = !videoMode && mode !== 'browse';
-  if (!force && want === lastGuestHeadless) return;
-  lastGuestHeadless = want;
-  runInGuest(guest, guestSetHeadlessUi, want).catch(() => {});
-}
-function relayout() {
-  if (!win || !guest) return;
-  if (videoMode && videoBounds) {
-    guest.setBounds(videoBounds);
-    syncGuestHeadless();
-    return;
-  }
-  const { width, height } = win.getContentBounds();
-  if (mode === 'browse') {
-    guest.setBounds({ x: 0, y: 48, width, height: Math.max(0, height - 48) });
-  } else {
-    // Player mode: the official page only exists as a hidden playback engine.
-    // A 2x2 view keeps the <video> alive while our own UI fills the window.
-    guest.setBounds({ x: 0, y: 0, width: 2, height: 2 });
-  }
-  syncGuestHeadless();
-}
-
-function setMode(next) {
-  mode = next === 'browse' ? 'browse' : 'player';
-  if (mode === 'browse' && guest && !guest.webContents.isDestroyed()) {
-    const u = guest.webContents.getURL();
-    if (!u || u === 'about:blank') {
-      applyAdblock(guest.webContents.session)
-        .catch(() => {})
-        .finally(() => {
-          if (guest && !guest.webContents.isDestroyed()) {
-            const cur = guest.webContents.getURL();
-            if (!cur || cur === 'about:blank') guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
-          }
-        });
+const windowManager = createWindowManager({
+  BrowserWindow,
+  WebContentsView,
+  session,
+  screen,
+  shell,
+  fs,
+  path,
+  baseDir: __dirname,
+  partition: PARTITION,
+  musicHome: MUSIC_HOME,
+  loadSettings,
+  headersCtrl,
+  sabrEngine,
+  applyAdblock: (sess) => applyAdblock(sess),
+  runInGuest,
+  guestScripts: {
+    guestSetHeadlessUi,
+    guestSetVideoChrome,
+    guestInstallStatsGuard,
+    guestSetRecordHistory
+  },
+  onWinChange: (w) => {
+    win = w;
+    if (w) cachesWarmed = false;
+  },
+  onGuestChange: (g) => { guest = g; },
+  onSyncGuestVisualizerActive: () => syncGuestVisualizerActive(),
+  onStartPolling: () => startPolling(),
+  onBootBackgroundRestore: () => {
+    if (!playbackRestored) {
+      playbackRestored = true;
+      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
+    }
+  },
+  onGuestDidFinishLoad: ({ guest: g, videoMode: isVideo, resetHeadless }) => {
+    runInGuest(g, guestInstallAdHandler).then((ok) => {
+      if (!guestReady()) return;
+      console.log('[lunar] guest ad handler installed:', ok);
+      const st = loadSettings();
+      runInGuest(g, guestApplyAudio, st);
+      runInGuest(g, guestInstallStatsGuard);
+      runInGuest(g, guestSetRecordHistory, st.recordYtmHistory !== false);
+      guestVizEnabledSent = null;
+      resetHeadless();
+      runInGuest(g, guestInstallVisualizer).then(() => syncGuestVisualizerActive());
+      if (!restoringPlayback) {
+        runInGuest(g, guestSetVolume, st.volume != null ? st.volume : 0.8);
+      }
+      if (Number(st.pitchSemitones) || (Number(st.playbackRate) && Number(st.playbackRate) !== 1)) {
+        applyPlaybackRate();
+      }
+      if (isVideo) runInGuest(g, guestSetVideoChrome, true);
+    });
+    if (!playbackRestored) {
+      playbackRestored = true;
+      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
+    }
+    // Warm home/library caches only after the guest page is up, delayed
+    // a few seconds so startup stays responsive (signed-out library
+    // warm is a no-op).
+    if (!cachesWarmed) {
+      cachesWarmed = true;
+      setTimeout(() => {
+        fetchHomePage().catch(() => {});
+        fetchLibraryPage().catch(() => {});
+      }, 4000);
+    }
+    const testId = process.env.AURA_TEST_VIDEO_ID;
+    if (testId && !testNavigated && /music\.youtube\.com\/?$/.test(g.webContents.getURL())) {
+      testNavigated = true;
+      pendingPlayVideoId = testId;
+      pendingSince = Date.now();
+      console.log('[lunar] test autoplay:', testId);
+      g.webContents.loadURL(`https://music.youtube.com/watch?v=${testId}`).catch(() => {});
     }
   }
-  relayout();
-  safeSend('mode-changed', mode);
-}
+});
+
+function syncGuestHeadless(force = false) { windowManager.syncGuestHeadless(force); }
+function relayout() { windowManager.relayout(); }
+function setMode(next) { windowManager.setMode(next); }
 
 let adblockPromise = null;
 function applyAdblock(sess) {
@@ -484,150 +511,7 @@ function startPolling() {
 }
 
 function createWindow() {
-  const isMac = process.platform === 'darwin';
-  const winOptions = {
-    width: 1320,
-    height: 840,
-    minWidth: 860,
-    minHeight: 560,
-    backgroundColor: '#111111',
-    title: 'Lunar Music',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  };
-  if (isMac) {
-    winOptions.titleBarStyle = 'hiddenInset';
-    winOptions.trafficLightPosition = { x: 14, y: 18 };
-  } else {
-    winOptions.frame = false;
-  }
-  win = new BrowserWindow(winOptions);
-
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
-    search: process.env.AURA_START_VIEW ? `view=${process.env.AURA_START_VIEW}` : ''
-  });
-  win.webContents.on('did-finish-load', () => {
-    const cap = process.env.AURA_CAPTURE_PATH;
-    if (!cap) return;
-    setTimeout(async () => {
-      try {
-        const img = await win.webContents.capturePage();
-        fs.writeFileSync(cap, img.toPNG());
-        console.log('[lunar] captured', cap);
-      } catch (err) {
-        console.error('[lunar] capture failed', err);
-      }
-    }, 3500);
-  });
-  win.on('resize', relayout);
-  winMinimized = false;
-  winVisible = true;
-  win.on('minimize', () => { winMinimized = true; syncGuestVisualizerActive(); });
-  win.on('restore', () => { winMinimized = false; syncGuestVisualizerActive(); });
-  win.on('hide', () => { winVisible = false; syncGuestVisualizerActive(); });
-  win.on('show', () => { winVisible = true; syncGuestVisualizerActive(); });
-  win.on('closed', () => {
-    win = null;
-    sabrEngine.destroy();
-  });
-
-  let cachesWarmed = false;
-  const sess = session.fromPartition(PARTITION);
-  headersCtrl.install(sess);
-
-  guest = new WebContentsView({
-    webPreferences: {
-      partition: PARTITION,
-      contextIsolation: true,
-      sandbox: true
-    }
-  });
-  win.contentView.addChildView(guest);
-  guest.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://music.youtube.com') || url.startsWith('https://www.youtube.com')) {
-      guest.webContents.loadURL(url);
-    } else {
-      shell.openExternal(url).catch(() => {});
-    }
-    return { action: 'deny' };
-  });
-  guest.webContents.on('dom-ready', () => {
-    runInGuest(guest, guestInstallStatsGuard);
-    runInGuest(guest, guestSetRecordHistory, loadSettings().recordYtmHistory !== false);
-  });
-  guest.webContents.on('did-finish-load', () => {
-    if (!guestReady()) return;
-    console.log('[lunar] guest loaded:', guest.webContents.getURL());
-    runInGuest(guest, guestInstallAdHandler).then((ok) => {
-      if (!guestReady()) return;
-      console.log('[lunar] guest ad handler installed:', ok);
-      const st = loadSettings();
-      runInGuest(guest, guestApplyAudio, st);
-      runInGuest(guest, guestInstallStatsGuard);
-      runInGuest(guest, guestSetRecordHistory, st.recordYtmHistory !== false);
-      guestVizEnabledSent = null;
-      lastGuestHeadless = null;
-      syncGuestHeadless(true);
-      runInGuest(guest, guestInstallVisualizer).then(() => syncGuestVisualizerActive());
-      if (!restoringPlayback) {
-        runInGuest(guest, guestSetVolume, st.volume != null ? st.volume : 0.8);
-      }
-      if (Number(st.pitchSemitones) || (Number(st.playbackRate) && Number(st.playbackRate) !== 1)) {
-        applyPlaybackRate();
-      }
-      if (videoMode) runInGuest(guest, guestSetVideoChrome, true);
-    });
-    if (!playbackRestored) {
-      playbackRestored = true;
-      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
-    }
-    // Warm home/library caches only after the guest page is up, delayed
-    // a few seconds so startup stays responsive (signed-out library
-    // warm is a no-op).
-    if (!cachesWarmed) {
-      cachesWarmed = true;
-      setTimeout(() => {
-        fetchHomePage().catch(() => {});
-        fetchLibraryPage().catch(() => {});
-      }, 4000);
-    }
-    const testId = process.env.AURA_TEST_VIDEO_ID;
-    if (testId && !testNavigated && /music\.youtube\.com\/?$/.test(guest.webContents.getURL())) {
-      testNavigated = true;
-      pendingPlayVideoId = testId;
-      pendingSince = Date.now();
-      console.log('[lunar] test autoplay:', testId);
-      guest.webContents.loadURL(`https://music.youtube.com/watch?v=${testId}`).catch(() => {});
-    }
-  });
-  // Defer background boot (adblock + hidden guest page load) slightly until after
-  // the main UI finishes its initial paint so startup feels instantaneous.
-  let bgBooted = false;
-  const bootBackgroundServices = async () => {
-    if (bgBooted) return;
-    bgBooted = true;
-    if (!guestReady()) return;
-    if (loadSettings().playbackEngine === 'guest') {
-      await applyAdblock(sess);
-      if (!guestReady()) return;
-      const cur = guest.webContents.getURL();
-      if (!cur || cur === 'about:blank') {
-        guest.webContents.loadURL(MUSIC_HOME).catch(() => {});
-      }
-    } else if (!playbackRestored) {
-      playbackRestored = true;
-      restorePlaybackState().catch((err) => console.log('[lunar] playback restore failed:', err.message));
-    }
-  };
-  win.webContents.once('did-finish-load', () => {
-    setTimeout(() => { bootBackgroundServices().catch(() => {}); }, 80);
-  });
-  setTimeout(() => { bootBackgroundServices().catch(() => {}); }, 1200);
-  relayout();
-  startPolling();
+  windowManager.createWindow();
 }
 
 /* ------------------------------- IPC ------------------------------- */
@@ -721,35 +605,10 @@ ipcMain.handle('queue:remove-video', async (_e, videoId) => queue.removeVideo(vi
 ipcMain.handle('queue:move-front', async (_e, videoId) => queue.moveFront(videoId));
 ipcMain.handle('queue:clear', () => { queue.reset(); return queue.stateNow(); });
 ipcMain.handle('player:next', () => playerNext());
-let miniMode = false;
-let preMiniBounds = null;
-ipcMain.handle('window:mini-mode', () => {
-  if (!win || win.isDestroyed()) return false;
-  if (!miniMode) {
-    preMiniBounds = win.getBounds();
-    const area = screen.getPrimaryDisplay().workArea;
-    win.setMinimumSize(440, 132);
-    win.setBounds({ x: area.x + area.width - 460, y: area.y + area.height - 150, width: 440, height: 132 });
-    win.setAlwaysOnTop(true);
-    miniMode = true;
-  } else {
-    win.setMinimumSize(860, 560);
-    if (preMiniBounds) win.setBounds(preMiniBounds);
-    win.setAlwaysOnTop(false);
-    miniMode = false;
-  }
-  safeSend('mini-mode-changed', miniMode);
-  return miniMode;
-});
+ipcMain.handle('window:mini-mode', () => windowManager.toggleMiniMode());
 ipcMain.handle('player:prev', () => playerPrev());
-function guestReady() {
-  return guest && !guest.webContents.isDestroyed();
-}
-function guestLoaded() {
-  if (!guestReady()) return false;
-  const u = guest.webContents.getURL();
-  return !!u && u !== 'about:blank';
-}
+function guestReady() { return windowManager.guestReady(); }
+function guestLoaded() { return windowManager.guestLoaded(); }
 async function playerPlay() {
   if (useMpv()) { mpvSend(['set_property', 'pause', false]); return true; }
   if (useDirect()) { safeSend('direct:cmd', { type: 'play' }); return true; }
@@ -884,7 +743,7 @@ ipcMain.handle('player:mute', () => playerMuteToggle());
 ipcMain.handle('player:seek', (_e, sec) => playerSeek(sec));
 ipcMain.handle('player:volume', (_e, vol) => playerSetVolume01(vol));
 ipcMain.on('mode:set', (_e, next) => setMode(next));
-ipcMain.handle('mode:get', () => mode);
+ipcMain.handle('mode:get', () => windowManager.getMode());
 
 async function requestPlayVideo(id, playlistId, meta, opts) {
   lastPlayMeta = { id, playlistId: playlistId || (meta && meta.playlistId) || '', meta: meta || null };
@@ -2392,8 +2251,8 @@ function shouldSampleVisualizer(st = loadSettings()) {
     && st.lowPowerMode !== true
     && st.reduceMotion !== true
     && st.playbackEngine === 'guest'
-    && !winMinimized
-    && winVisible
+    && !windowManager.isMinimized()
+    && windowManager.isVisible()
     && guestReady();
 }
 function kickVizSampleLoop() {
@@ -2410,8 +2269,8 @@ function syncGuestVisualizerActive() {
     && st.reduceMotion !== true
     && st.playbackEngine === 'guest'
     && vizActive
-    && !winMinimized
-    && winVisible;
+    && !windowManager.isMinimized()
+    && windowManager.isVisible();
   if (want === guestVizEnabledSent) return;
   guestVizEnabledSent = want;
   runInGuest(guest, guestSetVisualizer, want).catch(() => {});
@@ -2613,28 +2472,11 @@ ipcMain.handle('search-suggestions', (_e, query) => withYt(async (yt) => {
   return { suggestions: suggestions.slice(0, 8), rich };
 }));
 
-ipcMain.on('video-mode', (_e, on) => {
-  videoMode = !!on;
-  relayout();
-  if (guest && !guest.webContents.isDestroyed()) {
-    runInGuest(guest, guestSetVideoChrome, videoMode);
-  }
-});
-ipcMain.on('video-bounds', (_e, bounds) => {
-  if (bounds && bounds.width > 10 && bounds.height > 10) {
-    videoBounds = {
-      x: Math.round(bounds.x), y: Math.round(bounds.y),
-      width: Math.round(bounds.width), height: Math.round(bounds.height)
-    };
-    if (videoMode) relayout();
-  }
-});
-ipcMain.on('win:minimize', () => { if (win && !win.isDestroyed()) win.minimize(); });
-ipcMain.on('win:toggle-maximize', () => {
-  if (!win || win.isDestroyed()) return;
-  win.isMaximized() ? win.unmaximize() : win.maximize();
-});
-ipcMain.on('win:close', () => { if (win && !win.isDestroyed()) win.close(); });
+ipcMain.on('video-mode', (_e, on) => windowManager.setVideoMode(on));
+ipcMain.on('video-bounds', (_e, bounds) => windowManager.setVideoBounds(bounds));
+ipcMain.on('win:minimize', () => windowManager.minimize());
+ipcMain.on('win:toggle-maximize', () => windowManager.toggleMaximize());
+ipcMain.on('win:close', () => windowManager.close());
 
 if (process.env.AURA_TEST_SEARCH) {
   app.whenReady().then(async () => {
