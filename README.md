@@ -98,6 +98,18 @@ Lunar Music pairs a custom Electron renderer UI backed by InnerTube (`youtubei.j
 
 Signed-in browsing data and listening history sync run via InnerTube (`youtubei.js`).
 
+### Benchmark (Measured)
+
+Measured on Linux `7.3.6-arch1-2` (x64, AMD Ryzen 7 8840U) playing the same track (`by4SYYWlhEs`) via [`scripts/benchmark.mjs`](scripts/benchmark.mjs):
+
+| Client / Engine | Startup (s) | Idle RAM (MB, VmRSS sum) | Playback RAM +30s (MB, VmRSS sum) | Playback CPU (%) | Processes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Lunar Music (Direct Engine)** | 0.88 | 1,367.1 | 1,456.3 | **9.4%** | 10 |
+| **Lunar Music (Guest Engine)** | **0.35** | 1,929.1 | 1,746.1 | 14.9% | 10 |
+| **Pear Desktop (v3.12.1)** | 1.19 | 1,422.1 | 1,408.9 | 15.4% | 9 |
+
+> Notes: RAM values are the sum of `VmRSS` across the Electron process tree (which includes shared Chromium pages across child processes). In Direct Engine mode, Lunar Music avoids loading the official YouTube Music web app, reducing playback CPU usage by ~39% vs Pear Desktop in this measurement. Reproduce with `node scripts/benchmark.mjs`.
+
 ### Development
 
 ```sh
@@ -181,6 +193,18 @@ InnerTube（`youtubei.js`）で曲情報やプレイリストを取得し、カ�
 - **`mpv` エンジン**: 外部の `mpv` プロセスに再生を委任します。
 
 ログイン時のライブラリ取得や YouTube Music 公式の再生履歴同期も InnerTube 経由で行います。
+
+### ベンチマーク（実測値）
+
+同一環境（Linux `7.3.6-arch1-2` x64 / AMD Ryzen 7 8840U）・同一楽曲（`by4SYYWlhEs`）を [`scripts/benchmark.mjs`](scripts/benchmark.mjs) で実測した結果です。
+
+| クライアント / エンジン | 起動時間 | アイドル時メモリ（VmRSS合計） | 再生30秒後メモリ（VmRSS合計） | 再生時 CPU | プロセス数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Lunar Music (Direct Engine)** | 0.88秒 | 1,367.1 MB | 1,456.3 MB | **9.4%** | 10 |
+| **Lunar Music (Guest Engine)** | **0.35秒** | 1,929.1 MB | 1,746.1 MB | 14.9% | 10 |
+| **Pear Desktop (v3.12.1)** | 1.19秒 | 1,422.1 MB | 1,408.9 MB | 15.4% | 9 |
+
+> ※ メモリ値はプロセスツリー全体の `VmRSS` 合計（子プロセス間の Chromium 共有メモリを含む）です。Direct Engine では公式 Web ページを読み込まないため、この実測では再生時 CPU 使用率が Pear Desktop 比で約 39% 低くなっています。再現手順: `node scripts/benchmark.mjs`
 
 ### 開発
 
