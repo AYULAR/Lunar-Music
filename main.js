@@ -1904,11 +1904,6 @@ ipcMain.handle('history:delete-item', async (_e, id) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('library:save-track', async (_e, id) => {
   try {
     const vid = String(id || '');
@@ -1924,11 +1919,6 @@ ipcMain.handle('library:save-track', async (_e, id) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 /* ---- Own-playlist management (authed PlaylistManager) ---- */
 function invalidatePlaylistCaches(playlistId) {
   const bare = playlistId ? barePlaylistId(playlistId) : '';
@@ -1976,11 +1966,6 @@ ipcMain.handle('playlist:create', async (_e, payload) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:add-videos', async (_e, playlistId, videoIds) => {
   try {
     const list = (Array.isArray(videoIds) ? videoIds : []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(String(v)));
@@ -1994,11 +1979,6 @@ ipcMain.handle('playlist:add-videos', async (_e, playlistId, videoIds) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:remove-videos', async (_e, playlistId, videoIds) => {
   try {
     const list = (Array.isArray(videoIds) ? videoIds : []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(String(v)));
@@ -2012,11 +1992,6 @@ ipcMain.handle('playlist:remove-videos', async (_e, playlistId, videoIds) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:rename', async (_e, playlistId, name) => {
   try {
     const title = String(name || '').trim();
@@ -2035,11 +2010,6 @@ ipcMain.handle('playlist:rename', async (_e, playlistId, name) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:set-description', async (_e, playlistId, description) => {
   try {
     if (!playlistId) return { ok: false, error: '対象が不正です' };
@@ -2055,11 +2025,6 @@ ipcMain.handle('playlist:set-description', async (_e, playlistId, description) =
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:delete', async (_e, playlistId) => {
   try {
     if (!playlistId) return { ok: false, error: '対象が不正です' };
@@ -2075,11 +2040,6 @@ ipcMain.handle('playlist:delete', async (_e, playlistId) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 async function playlistLibraryToggle(auth, playlistId, add) {
   void auth;
   // Drive the official playlist page's own save/bookmark button inside
@@ -2172,11 +2132,6 @@ ipcMain.handle('playlist:add-to-library', async (_e, playlistId) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 ipcMain.handle('playlist:remove-from-library', async (_e, playlistId) => {
   try {
     if (!playlistId) return { ok: false, error: '対象が不正です' };
@@ -2185,11 +2140,6 @@ ipcMain.handle('playlist:remove-from-library', async (_e, playlistId) => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 async function resolveArtistAvatar({ name, artistId }) {
   const cleanName = String(name || '').trim();
   const cleanId = String(artistId || '').trim();
@@ -2675,11 +2625,6 @@ ipcMain.handle('get-library', async () => {
     return { ok: false, error: err.message };
   }
 });
-ipcMain.handle('updater:get-state', () => updater.getState());
-ipcMain.handle('updater:check', () => updater.checkForUpdates());
-ipcMain.handle('updater:download', () => updater.downloadUpdate());
-ipcMain.handle('updater:install', () => updater.installUpdate());
-ipcMain.handle('updater:open-release', () => updater.openReleasePage());
 
 let activeDownloadProc = null;
 async function downloadById(id) {

@@ -31,6 +31,14 @@ test('all preload IPC channels match main process handlers and senders', () => {
     );
   }
 
+  const handleCounts = new Map();
+  for (const m of mainSources.matchAll(/ipcMain\.handle\('([^']+)'/g)) {
+    handleCounts.set(m[1], (handleCounts.get(m[1]) || 0) + 1);
+  }
+  for (const [ch, count] of handleCounts) {
+    assert.equal(count, 1, `Duplicate ipcMain.handle('${ch}') registration (${count} times)`);
+  }
+
   const sendChannels = [...preload.matchAll(/ipcRenderer\.send\('([^']+)'/g)].map((m) => m[1]);
   assert.ok(sendChannels.length > 0);
   for (const ch of sendChannels) {
