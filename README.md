@@ -22,6 +22,9 @@
 > **Unofficial project.** Not affiliated with Google or YouTube.
 > All artwork and metadata belong to their respective owners.
 
+> **Successor:** Active development has moved to [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music) (Rust + Tauri, much lighter). This Electron version is in maintenance mode — v0.4.0 below remains available for download.
+> **後継プロジェクト:** 現在の開発はこちらです → [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music)（Rust + Tauri、大幅に軽量）。このElectron版はメンテナンスモードとなり、下記の v0.4.0 が最終版としてダウンロードできます。
+
 <p align="center">
   <img src="screenshots/player-dark.jpg" alt="Expanded player (dark theme)" width="860">
 </p>
